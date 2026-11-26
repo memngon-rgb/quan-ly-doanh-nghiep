@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Empty, ErrorBox, Loading, PageHead, errText, useAsync, useToast } from '../../core/ui'
 import { listCategories, saveCategory } from './api'
-import { GROUP_LABEL, type Category, type Group, type TxType } from './types'
+import { GROUP_LABEL, PL_SECTION_LABEL, type Category, type Group, type TxType } from './types'
 
 export default function FinanceSettings() {
   const toast = useToast()
@@ -47,7 +47,7 @@ export default function FinanceSettings() {
               <tbody>
                 {cats.data.map((c) => (
                   <tr key={c.id}>
-                    <td>{c.name}</td><td>{c.type === 'income' ? 'Thu' : 'Chi'}</td><td>{GROUP_LABEL[c.grp]}</td>
+                    <td>{c.code ? <span className="mem-caption">{c.code} · </span> : null}{c.name}</td><td>{c.type === 'income' ? 'Thu' : 'Chi'}</td><td>{c.pl_section ? PL_SECTION_LABEL[c.pl_section] : GROUP_LABEL[c.grp]}</td>
                     <td><span className={`mem-tag ${c.is_active ? 'mem-tag-success' : 'mem-tag-neutral'}`}>{c.is_active ? 'Đang dùng' : 'Đã ẩn'}</span></td>
                     <td className="num"><button className="mem-btn mem-btn-sm" onClick={() => void toggle(c)}>{c.is_active ? 'Ẩn' : 'Dùng lại'}</button></td>
                   </tr>

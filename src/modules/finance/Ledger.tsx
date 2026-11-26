@@ -9,7 +9,9 @@ import { Empty, ErrorBox, Loading, Modal, MoneyInput, PageHead, errText, useAsyn
 import { IconDownload, IconPlus, IconUpload } from '../../core/icons'
 import { addTx, deleteTx, listCategories, listTx, receiptUrl, updateTx, uploadReceipt } from './api'
 import ImportPanel from './Import'
-import { METHOD_LABEL, type Category, type Method, type Tx, type TxType } from './types'
+import SuggestCats from './SuggestCats'
+import { UNCLASSIFIED } from './autocat'
+import { catLabel, METHOD_LABEL, type Category, type Method, type Tx, type TxType } from './types'
 
 const PAGE = 150
 
@@ -24,23 +26,33 @@ export default function Ledger() {
   const [limit, setLimit] = useState(PAGE)
   const [editing, setEditing] = useState<Tx | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
+  const [suggesting, setSuggesting] = useState(false)
+  const [onlyTodo, setOnlyTodo] = useState(false)
 
   const cats = useAsync(listCategories, [])
   const tx = useAsync(() => listTx(branchId, range.from, range.to), [branchId, range.from, range.to])
 
-  const catName = useMemo(() => new Map((cats.data ?? []).map((c) => [c.id, c.name])), [cats.data])
+  const catName = useMemo(() => new Map((cats.data ?? []).map((c) => [c.id, catLabel(c)])), [cats.data])
   const branchName = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
+
+  // Khoản cần người phân loại: chưa có danh mục, "Chưa phân loại" hoặc ship chung chưa tách
+  const todoIds = useMemo(() => {
+    const names = new Set<string>([UNCLASSIFIED.expense, UNCLASSIFIED.income, 'Ship, vận chuyển'])
+    const cat = new Map((cats.data ?? []).map((c) => [c.id, c.name]))
+    return new Set((tx.data ?? []).filter((t) => !t.category_id || names.has(cat.get(t.category_id) ?? '')).map((t) => t.id))
+  }, [tx.data, cats.data])
 
   const rows = useMemo(() => {
     const kw = q.trim().toLowerCase()
     return (tx.data ?? []).filter(
       (t) =>
+        (!onlyTodo || todoIds.has(t.id)) &&
         (!type || t.type === type) &&
         (!catId || t.category_id === catId) &&
         (!method || t.method === method) &&
         (!kw || t.note.toLowerCase().includes(kw) || (catName.get(t.category_id ?? '') ?? '').toLowerCase().includes(kw)),
     )
-  }, [tx.data, type, catId, method, q, catName])
+  }, [tx.data, type, catId, method, q, catName, onlyTodo, todoIds])
 
   const totals = useMemo(() => {
     let inc = 0
@@ -54,6 +66,15 @@ export default function Ledger() {
     try {
       await deleteTx(t.id)
       toast('Đã xóa')
+      tx.reload()
+    } catch (e) {
+      toast(errText(e), true)
+    }
+  }
+
+  async function quickCat(t: Tx, category_id: string) {
+    try {
+      await updateTx(t.id, { category_id: category_id || null })
       tx.reload()
     } catch (e) {
       toast(errText(e), true)
@@ -89,11 +110,22 @@ export default function Ledger() {
         right={
           <>
             <button className="mem-btn" onClick={() => void exportFile()} disabled={!rows.length}><IconDownload /> Xuất Excel</button>
+            {can('finance.edit') && <button className="mem-btn" onClick={() => setSuggesting(true)} disabled={!tx.data?.length}>Gợi ý danh mục</button>}
             {can('finance.import') && <button className="mem-btn" onClick={() => setImporting(true)}><IconUpload /> Nhập file</button>}
             {can('finance.write') && <button className="mem-btn mem-btn-primary" onClick={() => setEditing('new')}><IconPlus /> Thêm khoản</button>}
           </>
         }
       />
+
+      {todoIds.size > 0 && (
+        <div className="alert warn" role="status">
+          <div style={{ flex: 1 }}>
+            <span className="t">{todoIds.size} khoản cần phân loại</span> (chưa phân loại hoặc ship chung chưa tách) trong khoảng đang xem.
+            {onlyTodo ? ' Đang chỉ hiện các khoản này: chọn danh mục ngay trong cột "Danh mục", lưu tự động.' : ''}
+          </div>
+          <button className="mem-btn mem-btn-primary mem-btn-sm" onClick={() => { setOnlyTodo(!onlyTodo); setLimit(PAGE) }}>{onlyTodo ? 'Xem tất cả' : 'Chỉ hiện khoản cần phân loại'}</button>
+        </div>
+      )}
 
       <div className="mem-card stack">
         <div className="row">
@@ -102,7 +134,7 @@ export default function Ledger() {
           </select>
           <select className="input" style={{ width: 'auto' }} value={catId} onChange={(e) => setCatId(e.target.value)} aria-label="Lọc danh mục">
             <option value="">Mọi danh mục</option>
-            {(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{catLabel(c)}</option>)}
           </select>
           <select className="input" style={{ width: 'auto' }} value={method} onChange={(e) => setMethodF(e.target.value as '' | Method)} aria-label="Lọc hình thức">
             <option value="">Mọi hình thức</option>
@@ -129,7 +161,14 @@ export default function Ledger() {
                     <tr key={t.id}>
                       <td>{vnDate(t.tx_date)}</td>
                       {!branchId && <td>{branchName.get(t.branch_id) ?? '—'}</td>}
-                      <td>{catName.get(t.category_id ?? '') ?? '—'}</td>
+                      <td>
+                        {onlyTodo && can('finance.edit') ? (
+                          <select className="input" style={{ minWidth: 200 }} value={t.category_id ?? ''} onChange={(e) => void quickCat(t, e.target.value)} aria-label="Đổi danh mục">
+                            <option value="">— Chưa phân loại —</option>
+                            {(cats.data ?? []).filter((c) => c.type === t.type && c.is_active).map((c) => <option key={c.id} value={c.id}>{catLabel(c)}</option>)}
+                          </select>
+                        ) : (catName.get(t.category_id ?? '') ?? '—')}
+                      </td>
                       <td>{t.note || <span className="mem-caption">—</span>}</td>
                       <td><span className="mem-tag mem-tag-neutral">{METHOD_LABEL[t.method]}</span></td>
                       <td className={`num ${t.type === 'income' ? 'pos' : 'neg'}`}>{t.type === 'income' ? '+' : '−'}{num(t.amount)}</td>
@@ -159,6 +198,10 @@ export default function Ledger() {
         <Modal title="Nhập file thu chi tiền mặt" onClose={() => setImporting(false)} wide>
           <ImportPanel mode="tx" onDone={() => tx.reload()} />
         </Modal>
+      )}
+
+      {suggesting && (
+        <SuggestCats txs={tx.data ?? []} cats={cats.data ?? []} branchName={(id) => branchName.get(id) ?? ''} onClose={() => setSuggesting(false)} onDone={() => tx.reload()} />
       )}
 
       {editing && (
@@ -233,7 +276,7 @@ function TxForm({ tx, cats, onClose, onSaved }: { tx: Tx | null; cats: Category[
           )}
           <div className="field"><label htmlFor="f-cat">Danh mục</label>
             <select id="f-cat" className="input" value={catId} onChange={(e) => setCatId(e.target.value)}>
-              <option value="">— Chưa phân loại —</option>{options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+              <option value="">— Chưa phân loại —</option>{options.map((c) => <option key={c.id} value={c.id}>{catLabel(c)}</option>)}</select></div>
           <div className="field"><label htmlFor="f-m">Hình thức</label>
             <select id="f-m" className="input" value={method} onChange={(e) => setMethod(e.target.value as Method)}>
               {(Object.keys(METHOD_LABEL) as Method[]).map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}</select></div>

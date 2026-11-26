@@ -15,11 +15,31 @@ export const GROUP_LABEL: Record<Group, string> = {
   other: 'Chi phí khác',
 }
 
+/** Mục của báo cáo P&L; mỗi danh mục thuộc một mục (cột pl_section) */
+export type PlSection = 'revenue' | 'other_income' | 'transfer' | 'deduct' | 'cogs_nvl' | 'cogs_supplies' | 'kitchen' | 'store' | 'office' | 'invest' | 'debt' | 'event' | 'other'
+export const PL_SECTION_LABEL: Record<PlSection, string> = {
+  revenue: 'Doanh thu bán hàng',
+  other_income: 'Thu khác',
+  transfer: 'Chuyển nội bộ, điều chuyển (không tính vào doanh thu, chi phí)',
+  deduct: 'Giảm giá, hoa hồng nền tảng',
+  cogs_nvl: 'Giá vốn: nguyên vật liệu',
+  cogs_supplies: 'Giá vốn: vật tư tiêu hao',
+  kitchen: 'Chi phí bếp, kho trung tâm',
+  store: 'Chi phí vận hành cửa hàng',
+  office: 'Chi phí vận hành văn phòng',
+  invest: 'Đầu tư, sửa chữa',
+  debt: 'Nợ, vay',
+  event: 'Chi phí sự kiện (tính riêng)',
+  other: 'Khác, chưa phân loại',
+}
+
 export interface Category {
   id: string
   name: string
   type: TxType
   grp: Group
+  pl_section?: PlSection | ''
+  code?: string | null
   sort: number
   is_active: boolean
 }
@@ -137,3 +157,6 @@ export interface Holiday {
   platform: string
   note: string
 }
+
+/** Tên danh mục kèm mã, ví dụ "CH05 · Ship hàng cho khách" */
+export const catLabel = (c: Pick<Category, 'name' | 'code'>) => (c.code ? `${c.code} · ${c.name}` : c.name)
