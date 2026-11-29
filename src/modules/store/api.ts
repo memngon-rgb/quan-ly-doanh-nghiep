@@ -119,3 +119,31 @@ export async function saveUtilityMonth(u: UtilityMonth): Promise<void> {
   const { error } = await sb().from('store_utility_monthly').upsert(u, { onConflict: 'branch_id,month' })
   if (error) throw error
 }
+
+/* ---------- Vấn đề cần theo dõi (hiện ở Tổng quan cửa hàng) ---------- */
+export interface StoreIssue {
+  id: string; branch_id: string; issue_date: string; title: string; detail: string
+  status: 'open' | 'resolved'; resolved_at: string | null; resolved_note: string
+}
+export async function listOpenIssues(branchId: string): Promise<StoreIssue[]> {
+  if (isDemo) return loadTable<StoreIssue>('store_issues', () => []).filter((r) => r.status === 'open' && (!branchId || r.branch_id === branchId))
+  const { data, error } = await branchEq(sb().from('store_issues').select('*').eq('status', 'open'), branchId).order('issue_date')
+  if (error) throw error
+  return data as StoreIssue[]
+}
+export async function addIssue(i: { branch_id: string; issue_date: string; title: string; detail: string }): Promise<void> {
+  if (isDemo) {
+    saveTable('store_issues', [...loadTable<StoreIssue>('store_issues', () => []), { ...i, id: uid(), status: 'open', resolved_at: null, resolved_note: '' }])
+    return
+  }
+  const { error } = await sb().from('store_issues').insert(i)
+  if (error) throw error
+}
+export async function resolveIssue(id: string, note: string): Promise<void> {
+  if (isDemo) {
+    saveTable('store_issues', loadTable<StoreIssue>('store_issues', () => []).map((x) => (x.id === id ? { ...x, status: 'resolved' as const, resolved_at: new Date().toISOString(), resolved_note: note } : x)))
+    return
+  }
+  const { error } = await sb().from('store_issues').update({ status: 'resolved', resolved_at: new Date().toISOString(), resolved_note: note }).eq('id', id)
+  if (error) throw error
+}

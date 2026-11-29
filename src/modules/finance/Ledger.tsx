@@ -10,6 +10,7 @@ import { IconDownload, IconPlus, IconUpload } from '../../core/icons'
 import { addTx, deleteTx, listCategories, listTx, receiptUrl, updateTx, uploadReceipt } from './api'
 import ImportPanel from './Import'
 import SuggestCats from './SuggestCats'
+import CategoryPicker from './CategoryPicker'
 import { UNCLASSIFIED } from './autocat'
 import { catLabel, METHOD_LABEL, type Category, type Method, type Tx, type TxType } from './types'
 
@@ -132,10 +133,7 @@ export default function Ledger() {
           <select className="input" style={{ width: 'auto' }} value={type} onChange={(e) => setType(e.target.value as '' | TxType)} aria-label="Lọc loại">
             <option value="">Thu và chi</option><option value="income">Chỉ thu</option><option value="expense">Chỉ chi</option>
           </select>
-          <select className="input" style={{ width: 'auto' }} value={catId} onChange={(e) => setCatId(e.target.value)} aria-label="Lọc danh mục">
-            <option value="">Mọi danh mục</option>
-            {(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{catLabel(c)}</option>)}
-          </select>
+          <div style={{ minWidth: 200 }}><CategoryPicker ariaLabel="Lọc danh mục" emptyLabel="Mọi danh mục" cats={cats.data ?? []} value={catId} onChange={setCatId} /></div>
           <select className="input" style={{ width: 'auto' }} value={method} onChange={(e) => setMethodF(e.target.value as '' | Method)} aria-label="Lọc hình thức">
             <option value="">Mọi hình thức</option>
             {(Object.keys(METHOD_LABEL) as Method[]).map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}
@@ -163,10 +161,7 @@ export default function Ledger() {
                       {!branchId && <td>{branchName.get(t.branch_id) ?? '—'}</td>}
                       <td>
                         {onlyTodo && can('finance.edit') ? (
-                          <select className="input" style={{ minWidth: 200 }} value={t.category_id ?? ''} onChange={(e) => void quickCat(t, e.target.value)} aria-label="Đổi danh mục">
-                            <option value="">— Chưa phân loại —</option>
-                            {(cats.data ?? []).filter((c) => c.type === t.type && c.is_active).map((c) => <option key={c.id} value={c.id}>{catLabel(c)}</option>)}
-                          </select>
+                          <CategoryPicker minWidth={220} ariaLabel="Đổi danh mục" cats={(cats.data ?? []).filter((c) => c.type === t.type && c.is_active)} value={t.category_id ?? ''} onChange={(v) => void quickCat(t, v)} />
                         ) : (catName.get(t.category_id ?? '') ?? '—')}
                       </td>
                       <td>{t.note || <span className="mem-caption">—</span>}</td>
@@ -177,7 +172,7 @@ export default function Ledger() {
                         {can('finance.edit') && (
                           <>
                             <button className="mem-btn mem-btn-sm" onClick={() => setEditing(t)}>Sửa</button>{' '}
-                            <button className="mem-btn mem-btn-sm mem-btn-danger" onClick={() => void remove(t)}>Xóa</button>
+                            {can('finance.delete') && <button className="mem-btn mem-btn-sm mem-btn-danger" onClick={() => void remove(t)}>Xóa</button>}
                           </>
                         )}
                       </td>
@@ -275,8 +270,7 @@ function TxForm({ tx, cats, onClose, onSaved }: { tx: Tx | null; cats: Category[
               <select id="f-br" className="input" value={branch} onChange={(e) => setBranch(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>
           )}
           <div className="field"><label htmlFor="f-cat">Danh mục</label>
-            <select id="f-cat" className="input" value={catId} onChange={(e) => setCatId(e.target.value)}>
-              <option value="">— Chưa phân loại —</option>{options.map((c) => <option key={c.id} value={c.id}>{catLabel(c)}</option>)}</select></div>
+            <CategoryPicker id="f-cat" cats={options} value={catId} onChange={setCatId} /></div>
           <div className="field"><label htmlFor="f-m">Hình thức</label>
             <select id="f-m" className="input" value={method} onChange={(e) => setMethod(e.target.value as Method)}>
               {(Object.keys(METHOD_LABEL) as Method[]).map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}</select></div>

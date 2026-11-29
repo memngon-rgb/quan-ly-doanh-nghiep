@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useAuth } from '../../core/auth'
 import { DateRangePicker, useDateRange, type Range } from '../../core/DateRange'
 import { BranchSelect } from '../../core/BranchSelect'
@@ -23,8 +24,9 @@ const TABS: { key: string; label: string; perm: string; el: (range: Range, setRa
 /** Báo cáo cửa hàng: mỗi tab một quyền riêng, người nào chỉ thấy tab được cấp. */
 export default function StoreHub() {
   const { can } = useAuth()
-  const tabs = TABS.filter((t) => can(t.perm))
-  const [key, setKey] = useState('')
+  const tabs = TABS.filter((t) => can(`${t.perm}|store.view`))
+  const loc = useLocation()
+  const [key, setKey] = useState((loc.state as { tab?: string } | null)?.tab ?? '')
   const cur = tabs.find((t) => t.key === key) ?? tabs[0]
   const [range, setRange] = useDateRange()
   const withRange = cur?.key === 'shift' || cur?.key === 'review'

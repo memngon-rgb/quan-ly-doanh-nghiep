@@ -10,6 +10,12 @@ const STORE_PERMS = [
   { code: 'store.review', label: 'Đánh giá food app' },
   { code: 'store.revenue', label: 'Số thực nhận' },
   { code: 'store.utility', label: 'Điện nước' },
+  { code: 'store.overview', label: 'Tổng quan cửa hàng (vấn đề đang mở)' },
+  { code: 'store.view', label: 'Chỉ xem mọi mục (không nhập, không sửa)' },
+]
+const FINANCE_PERMS = [
+  { code: 'finance.edit', label: 'Sửa thu chi' },
+  { code: 'finance.delete', label: 'Xóa thu chi, số thực nhận' },
 ]
 const PAYABLE_PERMS = [
   { code: 'payable.view', label: 'Xem công nợ' },
@@ -124,7 +130,7 @@ function UserForm({ user, onClose, onSaved }: { user: UserRow; onClose: () => vo
         <div className="field"><label htmlFor="ur">Vai trò</label>
           <select id="ur" className="input" value={role} disabled={self} onChange={(e) => setRole(e.target.value as Role)}>
             {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
-          <span className="mem-caption">Chủ xem mọi thứ. Quản lý và Kế toán xem báo cáo, nhập thu chi. Nhân viên chỉ nhập và chỉ xem khoản mình nhập.</span></div>
+          <span className="mem-caption">Chủ xem mọi thứ. Quản lý toàn quyền Tài chính. Kế toán nội bộ thấy hết, sửa được nhưng không xóa. MOD cửa hàng chỉ dùng Báo cáo cửa hàng và Tổng quan cửa hàng. Nhân viên chỉ nhập và chỉ xem khoản mình nhập.</span></div>
         <div className="field"><span className="lbl">Chi nhánh được xem</span>
           <div className="chip-row">
             {branches.map((b) => {
@@ -143,6 +149,16 @@ function UserForm({ user, onClose, onSaved }: { user: UserRow; onClose: () => vo
             </div>
             <span className="mem-caption">Chọn đúng những tab người này được dùng. Quản lý mặc định có đủ, bạn có thể bổ sung thêm cho Nhân viên (MOD). Chủ luôn có đủ.</span></div>
 
+        )}
+        {role !== 'owner' && (
+          <div className="field"><span className="lbl">Quyền sửa, xóa mục “Tài chính”</span>
+            <div className="chip-row">
+              {FINANCE_PERMS.map((p) => {
+                const on = perms.includes(p.code)
+                return <button key={p.code} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setPerms(on ? perms.filter((x) => x !== p.code) : [...perms, p.code])}>{p.label}</button>
+              })}
+            </div>
+            <span className="mem-caption">Kế toán nội bộ mặc định được sửa nhưng không được xóa. Quản lý có cả hai. Chủ luôn có đủ.</span></div>
         )}
         {role !== 'owner' && (
           <div className="field"><span className="lbl">Quyền mục “Công nợ NCC”</span>

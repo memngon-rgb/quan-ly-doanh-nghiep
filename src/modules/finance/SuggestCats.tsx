@@ -4,7 +4,8 @@ import { Empty, Loading, Modal, errText, useAsync, useToast } from '../../core/u
 import { listAccounts, listOrders, listPartners } from '../payables/api'
 import { needsCategory, partnerLookup, suggestCategory, UNCLASSIFIED } from './autocat'
 import { updateTx } from './api'
-import { catLabel, PL_SECTION_LABEL, type Category, type Tx } from './types'
+import CategoryPicker from './CategoryPicker'
+import type { Category, Tx } from './types'
 
 /** Gợi ý danh mục cho các khoản chi chưa phân loại hoặc đang là "Chi khác". Người dùng duyệt rồi mới lưu. */
 export default function SuggestCats({ txs, cats, branchName, onClose, onDone }: {
@@ -83,10 +84,7 @@ export default function SuggestCats({ txs, cats, branchName, onClose, onDone }: 
                     </td>
                     <td className={`num ${r.t.type === 'income' ? 'pos' : 'neg'}`}>{money(r.t.amount)}</td>
                     <td>
-                      <select className="input" value={r.cur} onChange={(e) => setPick((p) => ({ ...p, [r.t.id]: e.target.value }))} aria-label="Danh mục">
-                        <option value="">— Giữ nguyên —</option>
-                        {optionList(r.t.type).map((c) => <option key={c.id} value={c.id}>{catLabel(c)}{c.pl_section ? ` · ${PL_SECTION_LABEL[c.pl_section]}` : ''}</option>)}
-                      </select>
+                      <CategoryPicker minWidth={220} ariaLabel="Danh mục" emptyLabel="— Giữ nguyên —" cats={optionList(r.t.type)} value={r.cur} onChange={(v) => setPick((p) => ({ ...p, [r.t.id]: v }))} />
                     </td>
                   </tr>
                 ))}

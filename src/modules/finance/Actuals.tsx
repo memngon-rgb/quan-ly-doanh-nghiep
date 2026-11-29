@@ -176,7 +176,7 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
                           {a.photo_path && <button className="mem-btn mem-btn-sm" onClick={() => void openPhoto(a.photo_path!)}>Ảnh</button>}
                           <button className="mem-btn mem-btn-sm" onClick={() => setEditing(a)}>Sửa</button>
                           {canEdit && a.explain_status === 'explained' && <button className="mem-btn mem-btn-sm" onClick={() => void approve(a)}>Duyệt</button>}
-                          {canEdit && <button className="mem-btn mem-btn-sm mem-btn-danger" onClick={() => void remove(a)}>Xóa</button>}
+                          {can('finance.delete') && <button className="mem-btn mem-btn-sm mem-btn-danger" onClick={() => void remove(a)}>Xóa</button>}
                         </span>
                       </div>
                       {needs && (

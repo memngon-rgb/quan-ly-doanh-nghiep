@@ -79,7 +79,7 @@ export async function saveCategory(c: Partial<Category> & { name: string; type: 
   }
   const { error } = c.id
     ? await sb().from('fin_categories').update({ name: c.name, type: c.type, grp: c.grp, is_active: c.is_active, ...(c.pl_section !== undefined ? { pl_section: c.pl_section } : {}) }).eq('id', c.id)
-    : await sb().from('fin_categories').insert({ name: c.name, type: c.type, grp: c.grp, ...(c.pl_section !== undefined ? { pl_section: c.pl_section } : {}) })
+    : await sb().from('fin_categories').insert({ name: c.name, type: c.type, grp: c.grp, ...(c.pl_section !== undefined ? { pl_section: c.pl_section } : {}), ...(c.code ? { code: c.code } : {}) })
   if (error) throw error
 }
 
