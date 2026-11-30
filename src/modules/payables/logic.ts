@@ -131,6 +131,24 @@ export function matchPaid(orders: PayOrder[], txs: Tx[]): Map<string, Tx> {
   return res
 }
 
+const alnum = (s: unknown) => plain(s).replace(/[^A-Z0-9]/g, '')
+
+/**
+ * Khớp CHẮC CHẮN để tự đóng lệnh: phải khớp đủ cả bốn thứ: số tiền, số tài khoản nhận, tên người nhận
+ * và nội dung (có số hóa đơn, cùng đợt). Thiếu bất kỳ thứ nào thì không tự đóng, chờ người dùng xác nhận.
+ */
+export function isStrongMatch(o: PayOrder, t: Tx): boolean {
+  const ref = refToken(o)
+  if (!ref || t.amount !== o.amount) return false
+  if (!t.counterparty_account || t.counterparty_account !== o.account_no) return false
+  const a = alnum(o.supplier_raw), b = alnum(t.counterparty_name)
+  if (a.length < 6 || b.length < 6 || !(a === b || a.includes(b) || b.includes(a))) return false
+  const note = plain(t.note)
+  if (!note.includes(ref)) return false
+  const dot = (x: string) => x.match(/\bDOT\s*(\d+)/)?.[1] ?? ''
+  return dot(note) === dot(plain(o.note))
+}
+
 /** Đoán loại đối tác từ nội dung các lệnh (lương, thuê nhà, vận chuyển -> chi phí vận hành) */
 export function guessKind(notes: string[]): { kind: PartnerKind; sub: string } {
   const t = plain(notes.join(' '))

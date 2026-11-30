@@ -60,7 +60,7 @@ export default function PnL() {
       />
       <div className="mem-card stack">
         <div className="table-wrap">
-          <table className="tbl">
+          <table className="tbl keep">
             <thead><tr><th>Khoản mục</th><th className="num">Thực tế</th><th className="num">% doanh thu</th><th className="num">Dự tính</th><th className="num">Chênh lệch</th></tr></thead>
             <tbody>
               {lines.map((l) => {
@@ -90,7 +90,7 @@ export default function PnL() {
         <div className="section-title">Chi tiết các khoản chi</div>
         {detail.length === 0 ? <div className="mem-caption">Khoảng ngày này chưa có khoản chi.</div> : (
           <div className="table-wrap">
-            <table className="tbl">
+            <table className="tbl keep">
               <thead><tr><th>Danh mục</th><th className="num">Thực tế</th><th className="num">Dự tính</th></tr></thead>
               <tbody>{detail.map((r) => <tr key={r.id}><td>{r.name}</td><td className="num">{num(r.actual)}</td><td className="num">{r.plan === undefined ? '—' : num(r.plan)}</td></tr>)}</tbody>
             </table>

@@ -1,11 +1,12 @@
-import { useEffect } from 'react'
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from './auth'
 import { IconLogout } from './icons'
 import { isDemo } from './supabase'
 import { fetchCompanyTheme, useTheme } from './theme'
 import { resetDemo } from './demo'
 import { ROLE_LABEL, type AppModule } from './types'
+import { startMobileTables } from './mobileTables'
 
 /** Thứ tự các nhóm trong thanh bên ('' = mục đứng riêng ở trên cùng). Nhóm lạ tự xếp ngay trước Quản trị. */
 const GROUP_ORDER = ['', 'Dòng tiền', 'Chi phí & công nợ', 'Phân tích', 'Cửa hàng', 'Kho', 'Quản trị']
@@ -13,6 +14,10 @@ const GROUP_ORDER = ['', 'Dòng tiền', 'Chi phí & công nợ', 'Phân tích',
 export function Layout({ modules }: { modules: AppModule[] }) {
   const { access, can, signOut, branches } = useAuth()
   const theme = useTheme()
+  const [more, setMore] = useState(false)
+  useEffect(() => startMobileTables(), [])
+  const loc = useLocation()
+  useEffect(() => { setMore(false) }, [loc.pathname])
   useEffect(() => { void fetchCompanyTheme().catch(() => undefined) }, [])
   // Gom các mục theo nhóm (mỗi mục tự khai báo nhóm), sắp nhóm theo thứ tự cố định bên dưới
   const items = modules.flatMap((m) => m.nav.filter((n) => can(n.perm)).map((n) => ({ ...n, group: n.group ?? m.title })))
@@ -34,13 +39,17 @@ export function Layout({ modules }: { modules: AppModule[] }) {
           <div key={g || 'top'} style={{ display: 'contents' }}>
             {g && <div className="nav-group">{g}</div>}
             {items.filter((n) => n.group === g).map((n) => (
-              <NavLink key={n.path} to={n.path} end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+              <NavLink key={n.path} to={n.path} end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}${items.indexOf(items.find((x) => x.path === n.path)!) >= 4 ? ' extra' : ''}`}>
                 {n.icon}
                 <span>{n.label}</span>
               </NavLink>
             ))}
           </div>
         ))}
+        <button type="button" className="nav-item nav-more" aria-expanded={more} onClick={() => setMore(true)}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          <span>Thêm</span>
+        </button>
         <div className="side-foot">
           <div style={{ fontWeight: 800 }}>{access?.profile.full_name}</div>
           <div className="mem-caption">{access ? ROLE_LABEL[access.profile.role] : ''}</div>
@@ -51,6 +60,24 @@ export function Layout({ modules }: { modules: AppModule[] }) {
           )}
         </div>
       </nav>
+
+      {more && (
+        <div className="more-sheet-wrap" onClick={() => setMore(false)}>
+          <div className="more-sheet" role="dialog" aria-label="Tất cả mục" onClick={(e) => e.stopPropagation()}>
+            <div className="spread"><b>{theme.name}</b><button className="mem-btn mem-btn-sm" onClick={() => setMore(false)}>Đóng</button></div>
+            {groups.map((g) => (
+              <div key={g || 'top'}>
+                {g && <div className="nav-group" style={{ display: 'block', padding: '12px 4px 4px' }}>{g}</div>}
+                {items.filter((n) => n.group === g).map((n) => (
+                  <NavLink key={n.path} to={n.path} end className={({ isActive }) => `sheet-item${isActive ? ' active' : ''}`}>{n.icon}<span>{n.label}</span></NavLink>
+                ))}
+              </div>
+            ))}
+            <div className="mem-caption" style={{ marginTop: 10 }}>{access?.profile.full_name} · {access ? ROLE_LABEL[access.profile.role] : ''}</div>
+            {!isDemo && <button className="mem-btn" style={{ marginTop: 8, width: '100%' }} onClick={() => void signOut()}><IconLogout /> Đăng xuất</button>}
+          </div>
+        </div>
+      )}
 
       <main className="mem-content">
         {isDemo && (

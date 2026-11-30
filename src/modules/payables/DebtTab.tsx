@@ -1,13 +1,15 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { exportXlsx } from '../../core/excel'
 import { money, num, today, vnDate } from '../../core/format'
 import { IconDownload, IconPlus, IconUpload } from '../../core/icons'
 import { Empty, Modal, MoneyInput, errText, useToast } from '../../core/ui'
 import { addOrders, deleteOrder, markPaid, updateOrder } from './api'
-import { ageDays, guessKind, matchPaid, OP_GROUPS, parseEfast, plain, type NewOrder, type PayOrder, type Partner, type PartnerAccount } from './logic'
-import type { Tx } from '../finance/types'
+import { ageDays, guessKind, isStrongMatch, matchPaid, OP_GROUPS, parseEfast, plain, type NewOrder, type PayOrder, type Partner, type PartnerAccount } from './logic'
+import { METHOD_LABEL, type Tx } from '../finance/types'
 
 export interface PayData { orders: PayOrder[]; partners: Partner[]; accounts: PartnerAccount[]; txs: Tx[] }
+
+const refToken2 = (o: { invoice_no: string }) => plain(o.invoice_no).replace(/^DDH\s+/, '').trim()
 
 export const maskAcct = (a: string) => (a.length > 6 ? `•••${a.slice(-4)}` : a)
 
@@ -21,7 +23,7 @@ const Chevron = ({ open }: { open: boolean }) => (
 
 export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { data: PayData; reload: () => void; canEdit: boolean; goPartners: () => void; scope: 'goods' | 'operating' }) {
   const toast = useToast()
-  const [status, setStatus] = useState<'pending' | 'paid' | 'all'>('pending')
+  const [status, setStatus] = useState<'open' | 'pending' | 'paid' | 'all'>('open')
   const [subF, setSubF] = useState('')
   const op = scope === 'operating'
   const L = op
@@ -32,10 +34,13 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [dlg, setDlg] = useState<'paste' | 'manual' | null>(null)
   const [busy, setBusy] = useState(false)
+  const [review, setReview] = useState(false)
+  const [sel, setSel] = useState<Set<string>>(new Set())
   const t0 = today()
 
   const partnerById = useMemo(() => new Map(data.partners.map((p) => [p.id, p])), [data.partners])
   const acctPartner = useMemo(() => new Map(data.accounts.map((a) => [a.account_no, partnerById.get(a.partner_id)])), [data.accounts, partnerById])
+  const txById = useMemo(() => new Map(data.txs.map((t) => [t.id, t])), [data.txs])
   const matches = useMemo(() => matchPaid(data.orders, data.txs), [data.orders, data.txs])
 
   const rows = useMemo(() => data.orders.map((o) => {
@@ -58,10 +63,23 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
 
   const needle = plain(q)
   const shown = scoped.filter((r) =>
-    (status === 'all' || r.o.status === status) &&
+    (status === 'all' || (status === 'open' ? (r.o.status === 'pending' || (r.o.status === 'paid' && !!r.o.paid_date && ageDays({ order_date: r.o.paid_date, invoice_date: null }, t0) <= 30)) : r.o.status === status)) &&
     (!age || r.age > age) &&
     (!subF || r.sub === subF) &&
     (!needle || plain(`${r.name} ${r.o.supplier_raw} ${r.o.invoice_no} ${r.o.order_no ?? ''} ${r.o.account_no}`).includes(needle)))
+  // Thống kê đủ mọi lệnh của từng nhóm (không phụ thuộc bộ lọc đang chọn)
+  const stats = useMemo(() => {
+    const m = new Map<string, { all: number; allAmt: number; pend: number; pendAmt: number; paid: number; paidAmt: number }>()
+    for (const r of scoped) {
+      if (r.o.status === 'cancelled') continue
+      const x = m.get(r.key) ?? { all: 0, allAmt: 0, pend: 0, pendAmt: 0, paid: 0, paidAmt: 0 }
+      x.all++; x.allAmt += r.o.amount
+      if (r.o.status === 'pending') { x.pend++; x.pendAmt += r.o.amount } else { x.paid++; x.paidAmt += r.o.amount }
+      m.set(r.key, x)
+    }
+    return m
+  }, [scoped])
+  const counted = (r: { o: PayOrder }) => status !== 'open' || r.o.status === 'pending'
   const groups = (() => {
     const m = new Map<string, { key: string; name: string; partner?: Partner; kind: string; sub: string; acct: string; items: typeof shown }>()
     for (const r of shown) {
@@ -71,13 +89,25 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
     }
     return [...m.values()]
       .map((g) => ({ ...g, items: g.items.sort((a, b) => (a.o.order_date ?? a.o.invoice_date ?? '').localeCompare(b.o.order_date ?? b.o.invoice_date ?? '')),
-        total: g.items.reduce((s, r) => s + r.o.amount, 0), oldest: Math.max(...g.items.map((r) => r.age)) }))
+        total: g.items.filter(counted).reduce((s, r) => s + r.o.amount, 0), n: g.items.filter(counted).length, oldest: Math.max(0, ...g.items.filter((r) => r.o.status === 'pending').map((r) => r.age)) }))
       .sort((a, b) => b.total - a.total)
   })()
 
   const scopeIds = new Set(scoped.map((r) => r.o.id))
   const pendingAll = data.orders.filter((o) => o.status === 'pending' && scopeIds.has(o.id))
   const matchList = pendingAll.filter((o) => matches.has(o.id))
+
+  // Tự đóng lệnh khi khớp đủ số tiền, tài khoản nhận, tên nhận và nội dung (số hóa đơn)
+  const autoDone = useRef(new Set<string>())
+  useEffect(() => {
+    if (!canEdit) return
+    const items = matchList.filter((o) => !autoDone.current.has(o.id) && isStrongMatch(o, matches.get(o.id)!))
+      .map((o) => ({ id: o.id, tx_id: matches.get(o.id)!.id, date: matches.get(o.id)!.tx_date }))
+    if (!items.length) return
+    items.forEach((i) => autoDone.current.add(i.id))
+    markPaid(items).then(() => { reload(); toast(`Đã tự đóng ${items.length} lệnh khớp đủ tài khoản, tên, nội dung, số tiền`) }, (e) => toast(errText(e), true))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchList, matches, canEdit])
 
   async function run(fn: () => Promise<void>, ok: string) {
     setBusy(true)
@@ -87,6 +117,14 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
     if (!confirm(`Đánh dấu ${matchList.length} lệnh là ĐÃ CHI (khớp với khoản chi trong Sổ thu chi, tổng ${money(matchList.reduce((s, o) => s + o.amount, 0))})?`)) return
     void run(() => markPaid(matchList.map((o) => ({ id: o.id, tx_id: matches.get(o.id)!.id, date: matches.get(o.id)!.tx_date }))), `Đã đóng ${matchList.length} lệnh`)
   }
+
+  const openReview = () => { setSel(new Set(matchList.map((o) => o.id))); setReview(true) }
+  const confirmSel = () => {
+    const list = matchList.filter((o) => sel.has(o.id))
+    if (!list.length) return
+    void run(() => markPaid(list.map((o) => ({ id: o.id, tx_id: matches.get(o.id)!.id, date: matches.get(o.id)!.tx_date }))), `Đã đóng ${list.length} lệnh`).then(() => setReview(false))
+  }
+  const timeOf = (note: string) => note.match(/\b([01]?\d|2[0-3])[:h]([0-5]\d)(?::[0-5]\d)?\b/)?.[0] ?? ''
 
   async function exportFile() {
     await exportXlsx(`${L.file}-${t0}.xlsx`,
@@ -102,15 +140,57 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
         <div className="mem-card"><div className="mem-caption">{L.total}</div><div className="mem-kpi">{money(kpi.total)}</div><div className="mem-caption">{num(kpi.n)} {L.n}</div></div>
         <div className="mem-card"><div className="mem-caption">{L.old}</div><div className="mem-kpi">{money(kpi.old)}</div><div className="mem-caption">Tính từ ngày tạo lệnh</div></div>
         <div className="mem-card"><div className="mem-caption">{L.who}</div><div className="mem-kpi">{num(new Set(pending.map((r) => r.key)).size)}</div></div>
-        <div className="mem-card"><div className="mem-caption">Số tài khoản chưa đặt tên</div><div className="mem-kpi">{num(kpi.unnamed)}</div>
+        <div className="mem-card"><div className="mem-caption">Tài khoản chưa lưu vào danh sách NCC</div><div className="mem-kpi">{num(kpi.unnamed)}</div>
           {kpi.unnamed > 0 && <button className="mem-btn mem-btn-sm" style={{ marginTop: 6 }} onClick={goPartners}>Đặt tên ngay</button>}</div>
       </div>
 
       {canEdit && matchList.length > 0 && (
         <div className="alert good" role="status">
           <div style={{ flex: 1 }}><span className="t">{matchList.length} lệnh có vẻ đã chi.</span> Khớp số tiền và số hóa đơn với khoản chi trong Sổ thu chi (tổng {money(matchList.reduce((s, o) => s + o.amount, 0))}).</div>
-          <button className="mem-btn mem-btn-primary mem-btn-sm" disabled={busy} onClick={closeMatches}>Đánh dấu đã chi</button>
+          <button className="mem-btn mem-btn-sm" disabled={busy} onClick={openReview}>Xem &amp; xác nhận</button>
+          <button className="mem-btn mem-btn-primary mem-btn-sm" disabled={busy} onClick={closeMatches}>Đánh dấu tất cả</button>
         </div>
+      )}
+      {review && (
+        <Modal title="Đối chiếu lệnh với khoản chi trong sổ" onClose={() => setReview(false)} wide>
+          <div className="stack">
+            <p className="mem-caption" style={{ margin: 0 }}>Hệ thống tự quét mỗi khi mở trang: cùng số tiền, ngày chi từ ngày tạo lệnh, và cùng số tài khoản hoặc cùng số hóa đơn/đợt. Bỏ tick những dòng bạn thấy không đúng rồi xác nhận.</p>
+            <div className="table-wrap" style={{ maxHeight: 440, overflow: 'auto' }}>
+              <table className="tbl">
+                <thead><tr><th /><th>Lệnh còn nợ</th><th className="num">Số tiền</th><th>Khoản chi khớp trong sổ</th><th>Khớp theo</th></tr></thead>
+                <tbody>
+                  {matchList.map((o) => {
+                    const t = matches.get(o.id)!
+                    const byInv = !!refToken2(o) && plain(t.note).includes(refToken2(o))
+                    const tm = timeOf(t.note)
+                    return (
+                      <tr key={o.id}>
+                        <td><input type="checkbox" checked={sel.has(o.id)} aria-label="Chọn" onChange={() => setSel((s) => { const n = new Set(s); if (n.has(o.id)) n.delete(o.id); else n.add(o.id); return n })} /></td>
+                        <td>
+                          <div>{(acctPartner.get(o.account_no)?.name) ?? o.supplier_raw}</div>
+                          <div className="mem-caption">{o.invoice_no || 'Không số HĐ'} · tạo lệnh {o.order_date ? vnDate(o.order_date) : '—'}</div>
+                        </td>
+                        <td className="num">{money(o.amount)}</td>
+                        <td style={{ maxWidth: 320 }}>
+                          <div><b>{vnDate(t.tx_date)}</b>{tm ? ` lúc ${tm}` : ''} · {METHOD_LABEL[t.method]}</div>
+                          <div className="mem-caption" style={{ whiteSpace: 'normal' }}>{t.counterparty_name || t.counterparty_account || ''}{t.counterparty_name || t.counterparty_account ? ' · ' : ''}{t.note || '—'}</div>
+                        </td>
+                        <td>{byInv ? 'Số hóa đơn' : 'Số tài khoản'}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="spread">
+              <span className="mem-caption">Đã chọn {sel.size} / {matchList.length} lệnh</span>
+              <div className="row">
+                <button className="mem-btn" onClick={() => setReview(false)}>Đóng</button>
+                <button className="mem-btn mem-btn-primary" disabled={busy || sel.size === 0} onClick={confirmSel}>Xác nhận đã chi ({sel.size})</button>
+              </div>
+            </div>
+          </div>
+        </Modal>
       )}
 
       <div className="mem-card stack">
@@ -123,7 +203,7 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
               </select>
             )}
             <select className="input" style={{ width: 'auto' }} value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Trạng thái">
-              <option value="pending">Còn nợ</option><option value="paid">Đã chi</option><option value="all">Mọi trạng thái</option>
+              <option value="open">Còn nợ + vừa chi (30 ngày)</option><option value="pending">Còn nợ</option><option value="paid">Đã chi</option><option value="all">Mọi trạng thái</option>
             </select>
             <select className="input" style={{ width: 'auto' }} value={age} onChange={(e) => setAge(Number(e.target.value))} aria-label="Tuổi nợ">
               <option value={0}>Mọi tuổi nợ</option><option value={30}>Trên 30 ngày</option><option value={60}>Trên 60 ngày</option>
@@ -149,9 +229,14 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
                     <tr key={g.key} style={{ cursor: 'pointer' }} onClick={() => toggle(g.key)}>
                       <td><button type="button" className="row" style={{ background: 'none', border: 0, padding: 0, font: 'inherit', fontWeight: 800, cursor: 'pointer', textAlign: 'left' }} aria-expanded={isOpen}>
                         <Chevron open={isOpen} /> {g.name}</button>
-                        {!g.partner && <span className="mem-tag mem-tag-warning" style={{ marginLeft: 8 }}>Chưa đặt tên · {maskAcct(g.acct)}</span>}
-                        {g.kind === 'operating' && <span className="mem-tag mem-tag-success" style={{ marginLeft: 8 }}>{g.sub || 'Vận hành'}</span>}</td>
-                      <td className="num">{g.items.length}</td>
+                        {!g.partner && <span className="mem-tag mem-tag-warning" style={{ marginLeft: 8 }} title="Tên này lấy từ lệnh trên eFAST. Số tài khoản chưa được lưu vào danh sách Nhà cung cấp nên hệ thống chưa biết đây là NCC nào, chưa gộp được các tài khoản của cùng một NCC."><span onClick={(e) => { e.stopPropagation(); goPartners() }} style={{ cursor: 'pointer' }}>Chưa lưu vào danh sách NCC · TK {maskAcct(g.acct)}</span></span>}
+                        {g.kind === 'operating' && <span className="mem-tag mem-tag-success" style={{ marginLeft: 8 }}>{g.sub || 'Vận hành'}</span>}
+                        {(() => { const x = stats.get(g.key); return x && (
+                          <div className="mem-caption" style={{ marginTop: 4, lineHeight: 1.6 }}>
+                            Tổng {x.all} lệnh · {money(x.allAmt)}<br />
+                            Chưa chi <b>{x.pend}</b> · {money(x.pendAmt)} &nbsp;|&nbsp; Đã chi <b>{x.paid}</b> · {money(x.paidAmt)}
+                          </div>) })()}</td>
+                      <td className="num">{g.n}</td>
                       <td className="num">{g.oldest} ngày</td>
                       <td className="num"><b>{money(g.total)}</b></td>
                     </tr>,
@@ -169,13 +254,16 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
                                 <td className="num">{r.o.status === 'pending' ? `${r.age} ngày` : '—'}</td>
                                 <td className="num">{money(r.o.amount)}</td>
                                 <td><span className={`mem-tag ${STATUS_CLS[r.o.status]}`}>{STATUS_LABEL[r.o.status]}</span>
-                                  {r.o.status === 'paid' && r.o.paid_date && <span className="mem-caption"> {vnDate(r.o.paid_date)}</span>}
+                                  {r.o.status === 'paid' && (() => {
+                                    const tx = r.o.paid_tx_id ? txById.get(r.o.paid_tx_id) : undefined
+                                    return <div className="mem-caption">Đã chi {r.o.paid_date ? `ngày ${vnDate(r.o.paid_date)}` : ''}{tx?.external_key ? ` · mã GD ${tx.external_key}` : tx ? ' · khớp khoản chi trong sổ' : ' · đánh dấu thủ công'}</div>
+                                  })()}
                                   {r.o.status === 'pending' && r.match && <div className="mem-caption">Có vẻ đã chi ngày {vnDate(r.match.tx_date)}</div>}</td>
                                 {canEdit && (
                                   <td style={{ whiteSpace: 'nowrap' }}>
                                     {r.o.status === 'pending' && <button className="mem-btn mem-btn-sm" disabled={busy} onClick={() => void run(() => updateOrder(r.o.id, { status: 'paid', paid_date: r.match?.tx_date ?? t0, paid_tx_id: r.match?.id ?? null }), 'Đã đánh dấu đã chi')}>Đã chi</button>}{' '}
                                     {r.o.status === 'pending' && <button className="mem-btn mem-btn-sm" disabled={busy} onClick={() => void run(() => updateOrder(r.o.id, { status: 'cancelled' }), 'Đã hủy lệnh')}>Hủy lệnh</button>}
-                                    {r.o.status !== 'pending' && <button className="mem-btn mem-btn-sm" disabled={busy} onClick={() => void run(() => updateOrder(r.o.id, { status: 'pending', paid_date: null, paid_tx_id: null }), 'Đã chuyển lại thành còn nợ')}>Còn nợ lại</button>}{' '}
+                                    {r.o.status !== 'pending' && <button className="mem-btn mem-btn-sm" disabled={busy} onClick={() => void run(() => updateOrder(r.o.id, { status: 'pending', paid_date: null, paid_tx_id: null }), 'Đã hoàn tác, lệnh trở lại còn nợ')}>{r.o.status === 'paid' ? 'Hoàn tác' : 'Còn nợ lại'}</button>}{' '}
                                     <button className="mem-btn mem-btn-sm" disabled={busy} onClick={() => { if (confirm('Xóa lệnh này? Không hoàn tác được.')) void run(() => deleteOrder(r.o.id), 'Đã xóa') }}>Xóa</button>
                                   </td>
                                 )}
@@ -188,7 +276,7 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
                   ]
                 })}
               </tbody>
-              <tfoot><tr><td><b>Cộng ({groups.length} {op ? 'đối tác' : 'nhà cung cấp'})</b></td><td className="num">{groups.reduce((s, g) => s + g.items.length, 0)}</td><td /><td className="num"><b>{money(groups.reduce((s, g) => s + g.total, 0))}</b></td></tr></tfoot>
+              <tfoot><tr><td><b>Cộng ({groups.length} {op ? 'đối tác' : 'nhà cung cấp'})</b></td><td className="num">{groups.reduce((s, g) => s + g.n, 0)}</td><td /><td className="num"><b>{money(groups.reduce((s, g) => s + g.total, 0))}</b></td></tr></tfoot>
             </table>
           </div>
         )}
