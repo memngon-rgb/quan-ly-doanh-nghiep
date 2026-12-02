@@ -92,6 +92,15 @@ export function parseEfast(input: string): NewOrder[] {
   return out
 }
 
+/** Số hóa đơn đọc từ nội dung sao kê (khi chi mà chưa có lệnh trong web) */
+export function invoiceFromNote(note: string): string {
+  const c = plain(note)
+  const hd = c.match(/THEO\s+HD\s+(?:SO:?\s*)?(\S+)/)
+  const ddh = c.match(/THEO\s+DDH\s+(?:TU\s+)?NGAY\s+(\S+)/)
+  const th = c.match(/THANG\s+(\d{1,2}\.\d{4})/)
+  return hd ? hd[1].replace(/[;,]+$/, '') : ddh ? `DDH ${ddh[1].replace(/[;,]+$/, '')}` : th ? `Tháng ${th[1]}` : ''
+}
+
 /** Số hóa đơn dùng để dò trong nội dung sao kê (bỏ tiền tố ĐĐH) */
 const refToken = (o: Pick<PayOrder, 'invoice_no'>) => plain(o.invoice_no).replace(/^DDH\s+/, '').trim()
 
@@ -102,7 +111,9 @@ const refToken = (o: Pick<PayOrder, 'invoice_no'>) => plain(o.invoice_no).replac
 export function matchPaid(orders: PayOrder[], txs: Tx[]): Map<string, Tx> {
   const res = new Map<string, Tx>()
   const used = new Set<string>()
-  const cand = txs.filter((t) => t.type === 'expense')
+  // Khoản chi đã gắn với một lệnh đã chi thì không dùng lại cho lệnh khác
+  const linked = new Set(orders.map((o) => o.paid_tx_id).filter(Boolean))
+  const cand = txs.filter((t) => t.type === 'expense' && !linked.has(t.id))
   const pending = orders.filter((o) => o.status === 'pending')
   // Lệnh có số hóa đơn trước (chắc chắn hơn), lệnh không có số hóa đơn sau
   for (const withRef of [true, false]) {
@@ -115,7 +126,10 @@ export function matchPaid(orders: PayOrder[], txs: Tx[]): Map<string, Tx> {
         const note = plain(t.note)
         // Chi theo đợt: chỉ khớp khi lệnh và khoản chi cùng đợt (đợt 1 không được coi là đã trả đợt 2)
         const dot = (x: string) => x.match(/\bDOT\s*(\d+)/)?.[1] ?? ''
-        if (dot(note) !== dot(plain(o.note))) return false
+        // Chỉ loại khi cả hai cùng ghi đợt mà khác nhau; sao kê ghi "ĐỢT 1" còn lệnh không ghi đợt thì vẫn xét tiếp
+        const dn = dot(note), dord = dot(plain(o.note))
+        if (dn && dord && dn !== dord) return false
+        if (dn !== dord && pending.some((p) => p.id !== o.id && p.account_no === o.account_no && p.invoice_no === o.invoice_no && p.amount === o.amount)) return false
         const sameAcct = !!t.counterparty_account && t.counterparty_account === o.account_no
         if (ref) return note.includes(ref) && (sameAcct || !t.counterparty_account)
         return sameAcct
@@ -137,7 +151,7 @@ const alnum = (s: unknown) => plain(s).replace(/[^A-Z0-9]/g, '')
  * Khớp CHẮC CHẮN để tự đóng lệnh: phải khớp đủ cả bốn thứ: số tiền, số tài khoản nhận, tên người nhận
  * và nội dung (có số hóa đơn, cùng đợt). Thiếu bất kỳ thứ nào thì không tự đóng, chờ người dùng xác nhận.
  */
-export function isStrongMatch(o: PayOrder, t: Tx): boolean {
+export function isStrongMatch(o: PayOrder, t: Tx, others: PayOrder[] = []): boolean {
   const ref = refToken(o)
   if (!ref || t.amount !== o.amount) return false
   if (!t.counterparty_account || t.counterparty_account !== o.account_no) return false
@@ -146,7 +160,10 @@ export function isStrongMatch(o: PayOrder, t: Tx): boolean {
   const note = plain(t.note)
   if (!note.includes(ref)) return false
   const dot = (x: string) => x.match(/\bDOT\s*(\d+)/)?.[1] ?? ''
-  return dot(note) === dot(plain(o.note))
+  const dn = dot(note), dord = dot(plain(o.note))
+  if (dn && dord) return dn === dord
+  // Một bên không ghi đợt: chỉ chắc chắn khi không có lệnh nào khác cùng tài khoản, hóa đơn và số tiền
+  return !(dn !== dord && others.some((p) => p.id !== o.id && p.status === 'pending' && p.account_no === o.account_no && p.invoice_no === o.invoice_no && p.amount === o.amount))
 }
 
 /** Đoán loại đối tác từ nội dung các lệnh (lương, thuê nhà, vận chuyển -> chi phí vận hành) */

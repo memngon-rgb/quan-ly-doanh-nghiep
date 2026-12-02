@@ -118,6 +118,26 @@ export async function addOrders(rows: NewOrder[]): Promise<number> {
   return added
 }
 
+/** Tạo lệnh đã chi từ khoản chi thật trong sổ (chi mà chưa có lệnh trong web). Bỏ qua khoản đã có lệnh gắn. Trả về số lệnh tạo */
+export async function addPaidOrders(rows: (NewOrder & { paid_date: string; paid_tx_id: string })[]): Promise<number> {
+  if (!rows.length) return 0
+  if (isDemo) {
+    const cur = loadTable<PayOrder>('pay_orders', () => [])
+    const have = new Set(cur.map((o) => o.paid_tx_id).filter(Boolean))
+    const fresh = rows.filter((r) => !have.has(r.paid_tx_id))
+    saveTable('pay_orders', [...cur, ...fresh.map((r) => ({ ...r, id: uid(), status: 'paid' as const }))])
+    return fresh.length
+  }
+  const { data, error } = await sb().from(T_ORDER).select('paid_tx_id').in('paid_tx_id', rows.map((r) => r.paid_tx_id))
+  if (error) throw error
+  const have = new Set((data ?? []).map((r: { paid_tx_id: string }) => r.paid_tx_id))
+  const fresh = rows.filter((r) => !have.has(r.paid_tx_id)).map((r) => ({ ...r, status: 'paid' as const }))
+  if (!fresh.length) return 0
+  const ins = await sb().from(T_ORDER).insert(fresh).select('id')
+  if (ins.error) throw ins.error
+  return ins.data?.length ?? 0
+}
+
 export async function updateOrder(id: string, patch: Partial<PayOrder>): Promise<void> {
   if (isDemo) {
     saveTable('pay_orders', loadTable<PayOrder>('pay_orders', () => []).map((o) => (o.id === id ? { ...o, ...patch } : o)))
