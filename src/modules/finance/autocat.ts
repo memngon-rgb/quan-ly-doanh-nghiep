@@ -14,7 +14,9 @@ export interface Suggestion {
 export const UNCLASSIFIED = { expense: 'Chưa phân loại (chi)', income: 'Chưa phân loại (thu)' } as const
 
 const NVL = 'Nguyên vật liệu'
-const MARKET = 'Đi chợ hằng ngày'
+// Danh mục "Đi chợ hằng ngày" đã gộp vào Nguyên vật liệu
+const MARKET = 'Nguyên vật liệu'
+const CCDC = 'Hóa phẩm, CCDC, văn phòng phẩm'
 const SUPPLIES = 'Vật tư tiêu hao (bao bì, túi, giấy, ca đong)'
 const SHIP = 'Ship, vận chuyển'
 const SHIP_NCC = 'Ship nguyên vật liệu từ NCC'
@@ -65,6 +67,13 @@ const RULES: Rule[] = [
   [/NUOC UONG|DO CUNG|TEST MON/, 'Nước uống, đồ cúng, test món', 'high', 'Nước uống, đồ cúng'],
   [/HOAN TIEN|HUY BILL/, 'Hoàn tiền cho khách', 'high', 'Hoàn tiền'],
   [/PHI NOP TIEN|PHI NGAN HANG/, 'Phí ngân hàng', 'high', 'Phí ngân hàng'],
+  [/\bSUA\b(\s+\d+)?\s+(QUAT|TU|MAY|BEP|DIEN|NUOC|ONG|CUA|BON|TL|TU LANH|XE)|SUA CHUA|BAO TRI/, 'Sửa chữa, bảo trì', 'high', 'Sửa đồ'],
+  [/NHANG|\bHUONG\b.*CUNG|DO CUNG/, 'Nước uống, đồ cúng, test món', 'high', 'Nhang, đồ cúng'],
+  [/THUNG CARTON|XIEN QUE|TUI PE|DAY THUN|MANG BOC|GIAY BAC/, SUPPLIES, 'high', 'Vật tư đóng gói'],
+  [/KHAN LAU|\bRO\b|MUNG HAP|BAT LUA|CANH QUAT|ONG NUOC|CHOI|CAY LAU|GANG TAY|BAO TAY/, CCDC, 'high', 'Dụng cụ, hóa phẩm'],
+  [/PHOTO|\bIN SO\b/, 'In ấn', 'high', 'Photo, in'],
+  [/SO SACH|\bCKS\b|VAN PHONG PHAM/, CCDC, 'low', 'Văn phòng phẩm, giấy tờ kế toán'],
+  [/SUA TUOI|BACH HOA XANH|\bBHX\b|CO\.?OP|WINMART/, MARKET, 'low', 'Mua lẻ ở siêu thị'],
   // Ship: tách theo mục đích. Thứ tự quan trọng (sự kiện, hotline, NCC, nội bộ trước ship chung)
   [/(SHIP|VAN CHUYEN).*SU KIEN|SU KIEN.*SHIP/, SHIP_EVENT, 'high', 'Ship cho sự kiện'],
   [/SHIP.*\bSK\b|\bDON SK\b/, SHIP_EVENT, 'high', 'Ship đơn sự kiện (SK)'],
@@ -103,6 +112,10 @@ const INCOME_RULES: Rule[] = [
   [/MUON (DOANH THU|DT)|MUON DOANH|DIEU CHUYEN (NOI BO|DT|DOANH THU)|CHUYEN NOI BO/, 'Thu nội bộ, điều chuyển', 'high', 'Điều chuyển nội bộ'],
   [/DAU DEN|DAU AN CU|DAU THAI|DAU DA QUA|PHE LIEU|THANH LY/, 'Thu thanh lý (dầu đã qua sử dụng, phế liệu)', 'high', 'Thanh lý, phế liệu'],
   [/^DOANH THU TIEN MAT/, 'Thu tiền mặt cửa hàng', 'high', 'Doanh thu tiền mặt'],
+  [/NOP TIEN|DOANH THU TIEN MAT/, 'Thu tiền mặt cửa hàng', 'high', 'Nộp tiền mặt vào tài khoản'],
+  [/FUNDIIN|THANH TOAN XOI|COC XOI|DICH VU AN UONG|CK BEP MEM|TIEN CON LAI/, 'Thu chuyển khoản khách', 'high', 'Khách chuyển khoản (đơn, cọc, trả góp Fundiin)'],
+  [/TRA LAI TAI KHOAN|LAI TIEN GUI|TRA LAI DDA/, 'Thu khác', 'high', 'Lãi tiền gửi'],
+  [/LAM BE|LAM VO|BOI THUONG|DEN BU/, 'Thu khác', 'high', 'Nhân viên đền bù đồ hư'],
   [/CHI SAI|THU NHAM|HOAN TIEN|HOAN LAI|THU LAI TIEN|LAP PHIEU CHI/, 'Thu khác', 'low', 'Hoàn, thu nhầm'],
   [/CT DEN|MBVCB|VCBCSH|CK DON|TRANSFERS MONEY|CHUYEN TIEN|CHUYEN KHOAN|TT CTY TNHH MEM NGON|TT XOI MEM|IBFT/, 'Thu chuyển khoản khách', 'low', 'Tiền chuyển khoản vào'],
 ]
@@ -155,4 +168,24 @@ export function partnerLookup(partners: Partner[], accounts: PartnerAccount[], o
     const note = plain(t.note)
     return refs.find((o) => o.amount === t.amount && note.includes(o.ref))?.partner
   }
+}
+
+/**
+ * Tự gán danh mục CHẮC CHẮN cho các khoản sắp nhập (dùng lúc nhập sao kê).
+ * Chỉ đụng khoản chưa có danh mục rõ (trống, Chi khác, Thu khác, Chưa phân loại, ship chung). Trả về số khoản đã gán.
+ */
+export function autoCategorize<T extends Pick<Tx, 'type' | 'note' | 'counterparty_account' | 'amount'> & { category_id: string | null }>(
+  rows: T[],
+  cats: Category[],
+  partnerFor: (t: Pick<Tx, 'note' | 'counterparty_account' | 'amount'>) => Partner | undefined,
+): number {
+  const byName = new Map(cats.filter((c) => c.is_active).map((c) => [`${c.type}|${c.name}`, c]))
+  let n = 0
+  for (const r of rows) {
+    if (!needsCategory(r as unknown as Tx, cats)) continue
+    const s = suggestCategory(r, partnerFor)
+    const c = s?.conf === 'high' ? byName.get(`${r.type}|${s.cat}`) : undefined
+    if (c && c.id !== r.category_id) { r.category_id = c.id; n++ }
+  }
+  return n
 }

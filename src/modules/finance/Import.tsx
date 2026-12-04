@@ -4,6 +4,8 @@ import { readSheets, readTable, type Cell } from '../../core/excel'
 import { iso, money, pad, vnDate } from '../../core/format'
 import { Empty, errText, useAsync, useToast } from '../../core/ui'
 import { deleteImportedTx, importTx, listCategories, upsertChannels, upsertPayments, upsertSales } from './api'
+import { listAccounts, listOrders, listPartners } from '../payables/api'
+import { autoCategorize, partnerLookup } from './autocat'
 import { matchBranch, parseA02, parseB03, parsePttt, type ChanStore, type IposStore, type PttStore } from './ipos'
 import { METHOD_LABEL, type Category, type Channel, type Method, type NewTx, type Payment, type Sale, type TxType } from './types'
 
@@ -369,11 +371,19 @@ export default function ImportPanel({ mode, onDone }: { mode: 'tx' | 'revenue'; 
             removed += await deleteImportedTx(br, s2[0], s2[s2.length - 1], txMethod)
           }
         }
-        const added = await importTx(parsed.tx)
+        // Tự phân loại khoản chắc chắn ngay lúc nhập (NCC đã lưu, lương, BHXH, ví điện tử, ship…)
+        const rows = parsed.tx.map((t) => ({ ...t }))
+        let autoN = 0
+        try {
+          const [ps, as, os] = await Promise.all([listPartners(), listAccounts(), listOrders()])
+          autoN = autoCategorize(rows, cats.data ?? [], partnerLookup(ps, as, os))
+        } catch { /* không đọc được danh sách NCC thì vẫn nhập, sổ thu chi sẽ tự phân loại sau */ }
+        const added = await importTx(rows)
         onDone?.()
-        setResult(overwrite
+        const autoMsg = autoN ? ` Tự phân loại ${autoN} khoản.` : ''
+        setResult((overwrite
           ? `Đã ghi đè: xóa ${removed} khoản cũ từ file và nhập ${added} khoản từ file mới. ${parsed.skipped} dòng không hợp lệ${parsed.noBranch ? `, ${parsed.noBranch} dòng chưa chọn chi nhánh nên bị bỏ qua` : ''}.`
-          : `Đã thêm ${added} khoản mới. ${parsed.tx.length - added} khoản bị bỏ qua vì đã nhập trước đó. ${parsed.skipped} dòng không hợp lệ${parsed.noBranch ? `, ${parsed.noBranch} dòng chưa chọn chi nhánh` : ''}.`)
+          : `Đã thêm ${added} khoản mới. ${parsed.tx.length - added} khoản bị bỏ qua vì đã nhập trước đó. ${parsed.skipped} dòng không hợp lệ${parsed.noBranch ? `, ${parsed.noBranch} dòng chưa chọn chi nhánh` : ''}.`) + autoMsg)
       } else {
         await upsertSales(parsed.sales)
         onDone?.()

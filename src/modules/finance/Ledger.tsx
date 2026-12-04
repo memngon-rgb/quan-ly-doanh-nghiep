@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '../../core/auth'
 import { compressImage } from '../../core/image'
 import { exportXlsx } from '../../core/excel'
@@ -11,7 +11,8 @@ import { addTx, deleteTx, listCategories, listTx, receiptUrl, updateTx, uploadRe
 import ImportPanel from './Import'
 import SuggestCats from './SuggestCats'
 import CategoryPicker from './CategoryPicker'
-import { UNCLASSIFIED } from './autocat'
+import { needsCategory, partnerLookup, suggestCategory } from './autocat'
+import { listAccounts, listOrders, listPartners } from '../payables/api'
 import { catLabel, METHOD_LABEL, type Category, type Method, type Tx, type TxType } from './types'
 
 const PAGE = 150
@@ -36,12 +37,51 @@ export default function Ledger() {
   const catName = useMemo(() => new Map((cats.data ?? []).map((c) => [c.id, catLabel(c)])), [cats.data])
   const branchName = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
 
-  // Khoản cần người phân loại: chưa có danh mục, "Chưa phân loại" hoặc ship chung chưa tách
-  const todoIds = useMemo(() => {
-    const names = new Set<string>([UNCLASSIFIED.expense, UNCLASSIFIED.income, 'Ship, vận chuyển'])
-    const cat = new Map((cats.data ?? []).map((c) => [c.id, c.name]))
-    return new Set((tx.data ?? []).filter((t) => !t.category_id || names.has(cat.get(t.category_id) ?? '')).map((t) => t.id))
-  }, [tx.data, cats.data])
+  // Khoản cần người phân loại: chưa có danh mục, "Chi khác"/"Thu khác", "Chưa phân loại" hoặc ship chung chưa tách
+  const todoIds = useMemo(() => new Set((tx.data ?? []).filter((t) => needsCategory(t, cats.data ?? [])).map((t) => t.id)), [tx.data, cats.data])
+
+  // Tự phân loại: mỗi lần mở sổ, khoản nào đoán CHẮC CHẮN (theo NCC đã lưu hoặc luật rõ ràng) thì tự gán, có nút hoàn tác.
+  // Khoản chỉ đoán được (cần xem) vẫn để người dùng duyệt trong "Gợi ý danh mục".
+  const canEdit = can('finance.edit')
+  const pay = useAsync(async () => {
+    if (!canEdit) return null
+    try { return { partners: await listPartners(), accounts: await listAccounts(), orders: await listOrders() } } catch { return { partners: [], accounts: [], orders: [] } }
+  }, [canEdit])
+  // Khoản người dùng đã hoàn tác thì không tự gán lại (nhớ trên máy này)
+  const SKIP_KEY = 'mem-autocat-skip'
+  const autoTried = useRef(new Set<string>(JSON.parse(localStorage.getItem(SKIP_KEY) ?? '[]') as string[]))
+  const [autoDone, setAutoDone] = useState<{ id: string; prev: string | null }[]>([])
+  useEffect(() => {
+    if (!canEdit || !tx.data || !cats.data || !pay.data) return
+    const look = partnerLookup(pay.data.partners, pay.data.accounts, pay.data.orders)
+    const byName = new Map(cats.data.filter((c) => c.is_active).map((c) => [`${c.type}|${c.name}`, c]))
+    const todo: { id: string; prev: string | null; cat: string }[] = []
+    for (const t of tx.data) {
+      if (autoTried.current.has(t.id) || !needsCategory(t, cats.data)) continue
+      autoTried.current.add(t.id)
+      const s = suggestCategory(t, look)
+      const c = s?.conf === 'high' ? byName.get(`${t.type}|${s.cat}`) : undefined
+      if (c && c.id !== t.category_id) todo.push({ id: t.id, prev: t.category_id, cat: c.id })
+    }
+    if (!todo.length) return
+    ;(async () => {
+      for (let i = 0; i < todo.length; i += 10) await Promise.all(todo.slice(i, i + 10).map((r) => updateTx(r.id, { category_id: r.cat })))
+      setAutoDone((a) => [...a, ...todo.map(({ id, prev }) => ({ id, prev }))])
+      tx.reload()
+    })().catch((e) => toast(errText(e), true))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tx.data, cats.data, pay.data, canEdit])
+  async function undoAuto() {
+    try {
+      for (let i = 0; i < autoDone.length; i += 10) await Promise.all(autoDone.slice(i, i + 10).map((r) => updateTx(r.id, { category_id: r.prev })))
+      const skip = new Set(JSON.parse(localStorage.getItem(SKIP_KEY) ?? '[]') as string[])
+      autoDone.forEach((r) => skip.add(r.id))
+      localStorage.setItem(SKIP_KEY, JSON.stringify([...skip]))
+      toast(`Đã hoàn tác ${autoDone.length} khoản`)
+      setAutoDone([])
+      tx.reload()
+    } catch (e) { toast(errText(e), true) }
+  }
 
   const rows = useMemo(() => {
     const kw = q.trim().toLowerCase()
@@ -118,10 +158,16 @@ export default function Ledger() {
         }
       />
 
+      {autoDone.length > 0 && (
+        <div className="alert good" role="status">
+          <div style={{ flex: 1 }}><span className="t">Đã tự phân loại {autoDone.length} khoản</span> theo nhà cung cấp đã lưu và các luật chắc chắn (lương, BHXH, ví Grab, MoMo…).</div>
+          <button className="mem-btn mem-btn-sm" onClick={() => void undoAuto()}>Hoàn tác</button>
+        </div>
+      )}
       {todoIds.size > 0 && (
         <div className="alert warn" role="status">
           <div style={{ flex: 1 }}>
-            <span className="t">{todoIds.size} khoản cần phân loại</span> (chưa phân loại hoặc ship chung chưa tách) trong khoảng đang xem.
+            <span className="t">{todoIds.size} khoản cần phân loại</span> (chưa có danh mục, đang là Chi khác/Thu khác, hoặc ship chung chưa tách) trong khoảng đang xem. Bấm “Gợi ý danh mục” để duyệt các khoản hệ thống chỉ đoán được.
             {onlyTodo ? ' Đang chỉ hiện các khoản này: chọn danh mục ngay trong cột "Danh mục", lưu tự động.' : ''}
           </div>
           <button className="mem-btn mem-btn-primary mem-btn-sm" onClick={() => { setOnlyTodo(!onlyTodo); setLimit(PAGE) }}>{onlyTodo ? 'Xem tất cả' : 'Chỉ hiện khoản cần phân loại'}</button>
