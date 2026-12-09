@@ -22,6 +22,11 @@ const PAYABLE_PERMS = [
   { code: 'payable.edit', label: 'Nhập lệnh, đặt tên, đối chiếu' },
 ]
 
+const RECEIVABLE_PERMS = [
+  { code: 'receivable.view', label: 'Xem phải thu khách' },
+  { code: 'receivable.edit', label: 'Ghi nhận đơn nợ, khách trả tiền' },
+]
+
 export default function Users() {
   const { branches, reloadBranches } = useAuth()
   const toast = useToast()
@@ -164,6 +169,16 @@ function UserForm({ user, onClose, onSaved }: { user: UserRow; onClose: () => vo
           <div className="field"><span className="lbl">Quyền mục “Công nợ NCC”</span>
             <div className="chip-row">
               {PAYABLE_PERMS.map((p) => {
+                const on = perms.includes(p.code)
+                return <button key={p.code} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setPerms(on ? perms.filter((x) => x !== p.code) : [...perms, p.code])}>{p.label}</button>
+              })}
+            </div>
+            <span className="mem-caption">Kế toán mặc định có đủ, Quản lý mặc định chỉ xem. Chủ luôn có đủ.</span></div>
+        )}
+        {role !== 'owner' && (
+          <div className="field"><span className="lbl">Quyền mục “Phải thu khách”</span>
+            <div className="chip-row">
+              {RECEIVABLE_PERMS.map((p) => {
                 const on = perms.includes(p.code)
                 return <button key={p.code} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setPerms(on ? perms.filter((x) => x !== p.code) : [...perms, p.code])}>{p.label}</button>
               })}

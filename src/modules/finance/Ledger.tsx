@@ -29,7 +29,8 @@ export default function Ledger() {
   const [editing, setEditing] = useState<Tx | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
-  const [onlyTodo, setOnlyTodo] = useState(false)
+  const [todoMode, setTodoMode] = useState<'' | 'income' | 'expense'>('')
+  const onlyTodo = todoMode !== ''
 
   const cats = useAsync(listCategories, [])
   const tx = useAsync(() => listTx(branchId, range.from, range.to), [branchId, range.from, range.to])
@@ -38,6 +39,7 @@ export default function Ledger() {
   const branchName = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
 
   // Khoản cần người phân loại: chưa có danh mục, "Chi khác"/"Thu khác", "Chưa phân loại" hoặc ship chung chưa tách
+  const todoCount = useMemo(() => { const c = { income: 0, expense: 0 }; for (const t of tx.data ?? []) if (needsCategory(t, cats.data ?? [])) c[t.type] += 1; return c }, [tx.data, cats.data])
   const todoIds = useMemo(() => new Set((tx.data ?? []).filter((t) => needsCategory(t, cats.data ?? [])).map((t) => t.id)), [tx.data, cats.data])
 
   // Tự phân loại: mỗi lần mở sổ, khoản nào đoán CHẮC CHẮN (theo NCC đã lưu hoặc luật rõ ràng) thì tự gán, có nút hoàn tác.
@@ -87,13 +89,13 @@ export default function Ledger() {
     const kw = q.trim().toLowerCase()
     return (tx.data ?? []).filter(
       (t) =>
-        (!onlyTodo || todoIds.has(t.id)) &&
+        (!onlyTodo || (todoIds.has(t.id) && t.type === todoMode)) &&
         (!type || t.type === type) &&
         (!catId || t.category_id === catId) &&
         (!method || t.method === method) &&
         (!kw || t.note.toLowerCase().includes(kw) || (catName.get(t.category_id ?? '') ?? '').toLowerCase().includes(kw)),
     )
-  }, [tx.data, type, catId, method, q, catName, onlyTodo, todoIds])
+  }, [tx.data, type, catId, method, q, catName, onlyTodo, todoMode, todoIds])
 
   const totals = useMemo(() => {
     let inc = 0
@@ -167,10 +169,14 @@ export default function Ledger() {
       {todoIds.size > 0 && (
         <div className="alert warn" role="status">
           <div style={{ flex: 1 }}>
-            <span className="t">{todoIds.size} khoản cần phân loại</span> (chưa có danh mục, đang là Chi khác/Thu khác, hoặc ship chung chưa tách) trong khoảng đang xem. Bấm “Gợi ý danh mục” để duyệt các khoản hệ thống chỉ đoán được.
+            <span className="t">{todoIds.size} khoản cần phân loại</span>: {todoCount.income} khoản thu, {todoCount.expense} khoản chi (chưa có danh mục, đang là Chi khác/Thu khác, hoặc ship chung chưa tách) trong khoảng đang xem. Bấm “Gợi ý danh mục” để duyệt các khoản hệ thống chỉ đoán được.
             {onlyTodo ? ' Đang chỉ hiện các khoản này: chọn danh mục ngay trong cột "Danh mục", lưu tự động.' : ''}
           </div>
-          <button className="mem-btn mem-btn-primary mem-btn-sm" onClick={() => { setOnlyTodo(!onlyTodo); setLimit(PAGE) }}>{onlyTodo ? 'Xem tất cả' : 'Chỉ hiện khoản cần phân loại'}</button>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+            <button className={`mem-btn mem-btn-sm ${todoMode === 'income' ? 'mem-btn-primary' : ''}`} disabled={!todoCount.income} onClick={() => { setTodoMode(todoMode === 'income' ? '' : 'income'); setLimit(PAGE) }}>Thu chưa phân loại ({todoCount.income})</button>
+            <button className={`mem-btn mem-btn-sm ${todoMode === 'expense' ? 'mem-btn-primary' : ''}`} disabled={!todoCount.expense} onClick={() => { setTodoMode(todoMode === 'expense' ? '' : 'expense'); setLimit(PAGE) }}>Chi chưa phân loại ({todoCount.expense})</button>
+            {onlyTodo && <button className="mem-btn mem-btn-sm" onClick={() => { setTodoMode(''); setLimit(PAGE) }}>Xem tất cả</button>}
+          </div>
         </div>
       )}
 
