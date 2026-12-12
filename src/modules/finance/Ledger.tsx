@@ -93,7 +93,7 @@ export default function Ledger() {
         (!type || t.type === type) &&
         (!catId || t.category_id === catId) &&
         (!method || t.method === method) &&
-        (!kw || t.note.toLowerCase().includes(kw) || (catName.get(t.category_id ?? '') ?? '').toLowerCase().includes(kw)),
+        (!kw || t.note.toLowerCase().includes(kw) || (t.counterparty_name ?? '').toLowerCase().includes(kw) || (t.counterparty_account ?? '').includes(kw) || (catName.get(t.category_id ?? '') ?? '').toLowerCase().includes(kw)),
     )
   }, [tx.data, type, catId, method, q, catName, onlyTodo, todoMode, todoIds])
 
@@ -135,10 +135,10 @@ export default function Ledger() {
   async function exportFile() {
     await exportXlsx(
       `so-thu-chi-${range.from}_${range.to}`,
-      ['Ngày', 'Chi nhánh', 'Loại', 'Danh mục', 'Hình thức', 'Số tiền', 'Ghi chú'],
+      ['Ngày', 'Chi nhánh', 'Loại', 'Danh mục', 'Hình thức', 'Số tiền', 'Người nhận/gửi', 'Số tài khoản đối ứng', 'Ghi chú'],
       rows.map((t) => [
         vnDate(t.tx_date), branchName.get(t.branch_id) ?? '', t.type === 'income' ? 'Thu' : 'Chi',
-        catName.get(t.category_id ?? '') ?? '', METHOD_LABEL[t.method], t.amount, t.note,
+        catName.get(t.category_id ?? '') ?? '', METHOD_LABEL[t.method], t.amount, t.counterparty_name ?? '', t.counterparty_account ?? '', t.note,
       ]),
     )
   }
@@ -190,7 +190,7 @@ export default function Ledger() {
             <option value="">Mọi hình thức</option>
             {(Object.keys(METHOD_LABEL) as Method[]).map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}
           </select>
-          <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Tìm theo ghi chú, danh mục..." value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm kiếm" />
+          <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Tìm theo ghi chú, danh mục, người nhận..." value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm kiếm" />
         </div>
 
         <div className="mem-grid-3">
@@ -205,7 +205,7 @@ export default function Ledger() {
           <>
             <div className="table-wrap">
               <table className="tbl">
-                <thead><tr><th>Ngày</th>{!branchId && <th>Chi nhánh</th>}<th>Danh mục</th><th>Ghi chú</th><th>Hình thức</th><th className="num">Số tiền</th><th /></tr></thead>
+                <thead><tr><th>Ngày</th>{!branchId && <th>Chi nhánh</th>}<th>Danh mục</th><th>{type === 'income' ? 'Người gửi' : type === 'expense' ? 'Người nhận' : 'Người nhận/gửi'}</th><th>Ghi chú</th><th>Hình thức</th><th className="num">Số tiền</th><th /></tr></thead>
                 <tbody>
                   {rows.slice(0, limit).map((t) => (
                     <tr key={t.id}>
@@ -216,6 +216,7 @@ export default function Ledger() {
                           <CategoryPicker minWidth={220} ariaLabel="Đổi danh mục" cats={(cats.data ?? []).filter((c) => c.type === t.type && c.is_active)} value={t.category_id ?? ''} onChange={(v) => void quickCat(t, v)} />
                         ) : (catName.get(t.category_id ?? '') ?? '—')}
                       </td>
+                      <td>{t.counterparty_name || t.counterparty_account ? <>{t.counterparty_name || t.counterparty_account}{t.counterparty_name && t.counterparty_account && <div className="mem-caption">{t.counterparty_account}</div>}</> : <span className="mem-caption">—</span>}</td>
                       <td>{t.note || <span className="mem-caption">—</span>}</td>
                       <td><span className="mem-tag mem-tag-neutral">{METHOD_LABEL[t.method]}</span></td>
                       <td className={`num ${t.type === 'income' ? 'pos' : 'neg'}`}>{t.type === 'income' ? '+' : '−'}{num(t.amount)}</td>

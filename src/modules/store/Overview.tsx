@@ -5,7 +5,7 @@ import { BranchSelect } from '../../core/BranchSelect'
 import { addDays, money, num, today, vnDate } from '../../core/format'
 import { Empty, ErrorBox, Loading, Modal, PageHead, errText, useAsync, useToast } from '../../core/ui'
 import { listActuals, listPayments, listTx } from '../finance/api'
-import { SRC_LABEL, expectedPos, tolerance, type Src } from '../finance/reconLogic'
+import { SRC_LABEL, expectedPos, type Src } from '../finance/reconLogic'
 import { addIssue, listAppReviews, listOpenIssues, listShiftReports, resolveIssue, type StoreIssue } from './api'
 import { isStore } from './PhotoBits'
 
@@ -26,17 +26,24 @@ export default function StoreOverview() {
     return acts.map((a) => {
       const pos = expectedPos(pays, tx, a.branch_id, a.source as Src, a.date_from, a.date_to)
       const diff = pos - a.amount
-      return { a, diff, short: diff > tolerance(pos) }
-    }).filter((r) => (r.short && r.a.explain_status === 'none') || (r.a.recovery > 0 && r.a.recovery_status === 'pending'))
+      return { a, diff, off: diff !== 0 }
+    }).filter((r) => (r.off && r.a.explain_status === 'none') || (r.a.recovery > 0 && r.a.recovery_status === 'pending'))
       .sort((x, y) => (x.a.date_from < y.a.date_from ? 1 : -1))
+  }, [branchId])
+  // Ngày đã có doanh thu iPOS (trừ hôm nay) mà cửa hàng chưa khai doanh thu thực tế nguồn nào
+  const gaps = useAsync(async () => {
+    const [acts, pays] = await Promise.all([listActuals(branchId, recent, today()), listPayments(branchId, recent, today())])
+    const byDay = new Map<string, { branch: string; date: string }>()
+    for (const p of pays) if (p.amount > 0 && p.pay_date < today() && !acts.some((a) => a.branch_id === p.branch_id && a.date_from <= p.pay_date && a.date_to >= p.pay_date)) byDay.set(`${p.branch_id}|${p.pay_date}`, { branch: p.branch_id, date: p.pay_date })
+    return [...byDay.values()].sort((x, y) => (x.date < y.date ? 1 : -1))
   }, [branchId])
   const shifts = useAsync(async () => (await listShiftReports(branchId, recent, today())).filter((r) => !r.reviewed_at), [branchId])
   const reviews = useAsync(async () => (await listAppReviews(branchId, recent, today())).filter((r) => r.bad_count > 0 || r.incident.trim()), [branchId])
   const [adding, setAdding] = useState(false)
   const [closing, setClosing] = useState<StoreIssue | null>(null)
 
-  const total = (issues.data?.length ?? 0) + (recon.data?.length ?? 0) + (shifts.data?.length ?? 0) + (reviews.data?.length ?? 0)
-  const loading = issues.loading || recon.loading || shifts.loading || reviews.loading
+  const total = (issues.data?.length ?? 0) + (recon.data?.length ?? 0) + (gaps.data?.length ?? 0) + (shifts.data?.length ?? 0) + (reviews.data?.length ?? 0)
+  const loading = issues.loading || recon.loading || gaps.loading || shifts.loading || reviews.loading
 
   return (
     <div className="stack">
@@ -64,18 +71,29 @@ export default function StoreOverview() {
 
       <div className="mem-card stack">
         <div className="spread">
-          <div className="section-title">Đối soát cần giải trình {recon.data ? `(${recon.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store', { state: { tab: 'revenue' } })}>Mở Số thực nhận</button>
+          <div className="section-title">Ngày chưa ghi sổ thu ngân {gaps.data ? `(${gaps.data.length})` : ''}</div>
+          <button className="mem-btn mem-btn-primary" onClick={() => navigate('/store/sales', { state: { tab: 'close' } })}>Mở Sổ thu ngân</button>
         </div>
-        <div className="mem-caption">Trong 60 ngày gần đây: khoản khai thấp hơn số POS mà chưa giải trình, và khoản truy thu chưa thu.</div>
-        {recon.loading ? <Loading /> : recon.error ? <ErrorBox error={recon.error} retry={recon.reload} /> : !recon.data?.length ? <Empty title="Không có khoản nào cần giải trình" /> : recon.data.map(({ a, diff, short }) => (
+        <div className="mem-caption">14 ngày gần đây đã có doanh thu iPOS nhưng cửa hàng chưa ghi sổ thu ngân.</div>
+        {gaps.loading ? <Loading /> : gaps.error ? <ErrorBox error={gaps.error} retry={gaps.reload} /> : !gaps.data?.length ? <Empty title="Đã khai đủ các ngày" /> : gaps.data.map((g) => (
+          <div key={`${g.branch}|${g.date}`} className="list-item"><div><b>{name.get(g.branch) ?? '—'}</b> · {vnDate(g.date)}</div><span className="mem-tag mem-tag-warning">Chưa khai</span></div>
+        ))}
+      </div>
+
+      <div className="mem-card stack">
+        <div className="spread">
+          <div className="section-title">Đối soát cần giải trình {recon.data ? `(${recon.data.length})` : ''}</div>
+          <button className="mem-btn" onClick={() => navigate('/store/sales', { state: { tab: 'close' } })}>Mở Sổ thu ngân</button>
+        </div>
+        <div className="mem-caption">Trong 60 ngày gần đây: khoản khai lệch số POS mà chưa giải trình, và khoản truy thu chưa thu.</div>
+        {recon.loading ? <Loading /> : recon.error ? <ErrorBox error={recon.error} retry={recon.reload} /> : !recon.data?.length ? <Empty title="Không có khoản nào cần giải trình" /> : recon.data.map(({ a, diff, off }) => (
           <div key={a.id} className="list-item">
             <div>
               <b>{name.get(a.branch_id) ?? '—'} · {SRC_LABEL[a.source as Src] ?? a.source}</b>
               <div className="mem-caption">{vnDate(a.date_from)}{a.date_to !== a.date_from ? ` đến ${vnDate(a.date_to)}` : ''}</div>
             </div>
             <div style={{ textAlign: 'right' }}>
-              {short && a.explain_status === 'none' && <span className="mem-tag mem-tag-danger">Thiếu {num(diff)}đ · chưa giải trình</span>}{' '}
+              {off && a.explain_status === 'none' && <span className="mem-tag mem-tag-danger">{diff > 0 ? 'Thiếu' : 'Dư'} {num(Math.abs(diff))}đ · chưa giải trình</span>}{' '}
               {a.recovery > 0 && a.recovery_status === 'pending' && <span className="mem-tag mem-tag-warning">Truy thu {money(a.recovery)}</span>}
             </div>
           </div>
@@ -85,7 +103,7 @@ export default function StoreOverview() {
       <div className="mem-card stack">
         <div className="spread">
           <div className="section-title">Báo cáo ca chưa được xem {shifts.data ? `(${shifts.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store', { state: { tab: 'shift' } })}>Mở Báo cáo ca</button>
+          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: 'shift' } })}>Mở Báo cáo ca</button>
         </div>
         {shifts.loading ? <Loading /> : shifts.error ? <ErrorBox error={shifts.error} retry={shifts.reload} /> : !shifts.data?.length ? <Empty title="Đã xem hết báo cáo ca 14 ngày qua" /> : shifts.data.map((r) => (
           <div key={r.id} className="list-item">
@@ -97,7 +115,7 @@ export default function StoreOverview() {
       <div className="mem-card stack">
         <div className="spread">
           <div className="section-title">Đánh giá xấu, sự cố food app {reviews.data ? `(${reviews.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store', { state: { tab: 'review' } })}>Mở Đánh giá food app</button>
+          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: 'review' } })}>Mở Đánh giá food app</button>
         </div>
         {reviews.loading ? <Loading /> : reviews.error ? <ErrorBox error={reviews.error} retry={reviews.reload} /> : !reviews.data?.length ? <Empty title="Không có đánh giá xấu hay sự cố 14 ngày qua" /> : reviews.data.map((r) => (
           <div key={r.id} className="list-item">

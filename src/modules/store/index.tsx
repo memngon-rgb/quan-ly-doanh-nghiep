@@ -1,20 +1,31 @@
-import { IconBook, IconHome } from '../../core/icons'
+import { IconBolt, IconBox, IconHome, IconReceipt, IconStar } from '../../core/icons'
 import type { AppModule } from '../../core/types'
-import StoreHub from './StoreHub'
+import StoreSection, { StockCheck, StoreIndex } from './StoreHub'
 import StoreOverview from './Overview'
 
-const ANY = 'store.shift|store.review|store.revenue|store.utility|store.view'
+const ANY = 'store.shift|store.review|store.revenue|store.close|store.utility|store.view'
+const SALES = 'store.close|store.revenue|store.view'
+const REVIEWS = 'store.review|store.shift|store.view'
+const UTILITIES = 'store.utility|store.view'
 
 /** MÔ-ĐUN BÁO CÁO CỬA HÀNG. Bảng: store_*  ·  Quyền: store.* (mỗi tab một quyền, store.overview cho Tổng quan) */
 export const storeModule: AppModule = {
   id: 'store',
-  title: 'Cửa hàng',
+  title: 'Báo cáo cửa hàng',
   nav: [
     { path: '/store/overview', label: 'Tổng quan cửa hàng', icon: <IconHome />, perm: 'store.overview' },
-    { path: '/store', label: 'Báo cáo cửa hàng', icon: <IconBook />, perm: ANY },
+    { path: '/store/sales', label: 'Doanh thu & Thu chi', icon: <IconReceipt />, perm: SALES },
+    { path: '/store/reviews', label: 'Đánh giá cửa hàng', icon: <IconStar />, perm: REVIEWS },
+    { path: '/store/utilities', label: 'Điện nước', icon: <IconBolt />, perm: UTILITIES },
+    // Kiểm hàng chưa làm: tạm chỉ quản lý thấy, không đưa cho thu ngân
+    { path: '/store/stock', label: 'Kiểm hàng', icon: <IconBox />, perm: 'store.overview' },
   ],
   routes: [
     { path: '/store/overview', element: <StoreOverview />, perm: 'store.overview' },
-    { path: '/store', element: <StoreHub />, perm: ANY },
+    { path: '/store', element: <StoreIndex />, perm: ANY },
+    { path: '/store/sales', element: <StoreSection key="sales" section="sales" />, perm: SALES },
+    { path: '/store/reviews', element: <StoreSection key="reviews" section="reviews" />, perm: REVIEWS },
+    { path: '/store/utilities', element: <StoreSection key="utilities" section="utilities" />, perm: UTILITIES },
+    { path: '/store/stock', element: <StockCheck />, perm: 'store.overview' },
   ],
 }

@@ -5,14 +5,13 @@ import { monthLabel, monthRange, money, num, shiftMonth, thisMonth, vnDate } fro
 import { compressImage } from '../../core/image'
 import { Empty, ErrorBox, Loading, Modal, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { readSheets } from '../../core/excel'
-import { deleteActual, listActuals, listDeductions, listPayments, listTx, receiptUrl, saveActual, saveActuals, saveDeduction, uploadReceipt } from './api'
-import { parseReconSheets, type SheetResult } from './sheetImport'
-import { ENTRY_SRC, SRC_LABEL, expectedPos, tolerance, type Src } from './reconLogic'
-import type { Actual } from './types'
+import { addTx, deleteActual, listActuals, listDeductions, listPayments, listTx, receiptUrl, saveActual, saveActuals, saveDeduction, uploadReceipt } from './api'
+import { ENTRY_SRC, SRC_LABEL, expectedPos, type Src } from './reconLogic'
+import type { Actual, Tx } from './types'
 
 const STATUS_LABEL = { none: 'Chưa giải trình', explained: 'Đã giải trình', approved: 'Kế toán đã duyệt' } as const
 
-/** Danh sách số thực nhận do cửa hàng khai (kèm ảnh app, giải trình) và truy thu của kế toán. */
+/** Danh sách doanh thu thực tế do cửa hàng khai (kèm ảnh app, giải trình) và truy thu của kế toán. */
 export function ActualsPanel({ range, branchId, onRange }: { range: Range; branchId: string; onRange?: (r: Range) => void }) {
   const { branches, can } = useAuth()
   const toast = useToast()
@@ -28,7 +27,6 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
   const pays = useAsync(() => listPayments(branchId, loadFrom, loadTo), [branchId, loadFrom, loadTo])
   const tx = useAsync(() => listTx(branchId, loadFrom, loadTo), [branchId, loadFrom, loadTo])
   const [editing, setEditing] = useState<Actual | 'new' | null>(null)
-  const [importing, setImporting] = useState(false)
   const [dayEntry, setDayEntry] = useState(false)
   const [limit, setLimit] = useState(150)
   const name = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
@@ -41,7 +39,7 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
     return (acts.data ?? []).map((a) => {
       const pos = expectedPos(pays.data ?? [], tx.data ?? [], a.branch_id, a.source as Src, a.date_from, a.date_to)
       const diff = pos - a.amount
-      return { a, pos, diff, short: diff > tolerance(pos) }
+      return { a, pos, diff, short: diff > 0, off: diff !== 0 }
     }).sort((x, y) => (x.a.date_from < y.a.date_from ? 1 : -1))
   }, [acts.data, pays.data, tx.data])
   const curId = branchId || tab || stores[0]?.id || ''
@@ -52,34 +50,34 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
   const detailRows = useMemo(() => rows.filter((r) => inR(r, detailRange)), [rows, detailRange.from, detailRange.to])
   const [onlyIssues, setOnlyIssues] = useState(false)
   const bySrc = useMemo(() => {
-    const m = new Map<string, { src: string; pos: number; amount: number; recovery: number; shortN: number; n: number }>()
+    const m = new Map<string, { src: string; pos: number; amount: number; recovery: number; offN: number; n: number }>()
     for (const r of monthRows) {
-      const c = m.get(r.a.source) ?? { src: r.a.source, pos: 0, amount: 0, recovery: 0, shortN: 0, n: 0 }
-      c.pos += r.pos; c.amount += r.a.amount; c.recovery += r.a.recovery; c.n++; if (r.short) c.shortN++
+      const c = m.get(r.a.source) ?? { src: r.a.source, pos: 0, amount: 0, recovery: 0, offN: 0, n: 0 }
+      c.pos += r.pos; c.amount += r.a.amount; c.recovery += r.a.recovery; c.n++; if (r.off) c.offN++
       m.set(r.a.source, c)
     }
     return [...m.values()].sort((x, y) => y.pos - x.pos)
   }, [monthRows])
   const days = useMemo(() => {
-    const vis = detailRows.filter((r) => !onlyIssues || r.short || r.a.recovery > 0 || (r.a.explain && r.a.explain_status !== 'approved'))
+    const vis = detailRows.filter((r) => !onlyIssues || r.off || r.a.recovery > 0 || (r.a.explain && r.a.explain_status !== 'approved'))
     const map = new Map<string, typeof rows>()
     for (const r of vis.slice(0, limit)) map.set(r.a.date_from, [...(map.get(r.a.date_from) ?? []), r])
     const wd = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy']
     return [...map.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([date, items0]) => ({
       date, items: [...items0].sort((p, q) => ENTRY_SRC.indexOf(p.a.source as Src) - ENTRY_SRC.indexOf(q.a.source as Src)), label: `${wd[new Date(`${date}T00:00:00`).getDay()]}, ${vnDate(date)}`,
-      pos: items0.reduce((t, r) => t + r.pos, 0), amount: items0.reduce((t, r) => t + r.a.amount, 0), shortN: items0.filter((r) => r.short).length,
+      pos: items0.reduce((t, r) => t + r.pos, 0), amount: items0.reduce((t, r) => t + r.a.amount, 0), offN: items0.filter((r) => r.off).length,
     }))
   }, [detailRows, onlyIssues, limit])
   const sum = useMemo(() => ({
     pos: monthRows.reduce((t, r) => t + r.pos, 0), amount: monthRows.reduce((t, r) => t + r.a.amount, 0),
-    recovery: monthRows.reduce((t, r) => t + r.a.recovery, 0), shortN: monthRows.filter((r) => r.short).length,
+    recovery: monthRows.reduce((t, r) => t + r.a.recovery, 0), offN: monthRows.filter((r) => r.off).length,
   }), [monthRows])
 
   async function openPhoto(path: string) {
     try { window.open(await receiptUrl(path), '_blank', 'noopener') } catch (e) { toast(errText(e), true) }
   }
   async function remove(a: Actual) {
-    if (!confirm('Xóa số thực nhận này?')) return
+    if (!confirm('Xóa doanh thu thực tế này?')) return
     try { await deleteActual(a.id); toast('Đã xóa'); acts.reload() } catch (e) { toast(errText(e), true) }
   }
   async function approve(a: Actual) {
@@ -92,10 +90,9 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
   return (
     <div className="stack">
       <div className="spread">
-        <div className="mem-caption">Cửa hàng chụp màn hình app bán hàng (Grab, ShopeeFood, Be, Xanh SM, MoMo) rồi nhập số thực nhận trước khi bị trừ nợ, quảng cáo. Số này là cơ sở để tính truy thu.</div>
+        <div className="mem-caption">Số thu ngân ghi so với POS, trước khi công ty trừ nợ và quảng cáo.</div>
         <div className="row">
-          {can('finance.edit') && <button className="mem-btn" onClick={() => setImporting(true)} title="Dùng cho giai đoạn chuyển đổi, khi cửa hàng chưa tự nhập trên web">Nhập từ file đối soát (giai đoạn chuyển đổi)</button>}
-          <button className="mem-btn mem-btn-primary" onClick={() => setDayEntry(true)} disabled={stores.length === 0}>Nhập số thực nhận theo ngày</button>
+          <button className="mem-btn" onClick={() => setDayEntry(true)} disabled={stores.length === 0}>Nhập</button>
         </div>
       </div>
       {!branchId && stores.length > 1 && (
@@ -117,25 +114,25 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
         <div className="mem-grid-4">
           <div className="mem-card"><div className="mem-caption">Phải về (POS)</div><div className="mem-kpi">{money(sum.pos)}</div></div>
           <div className="mem-card"><div className="mem-caption">Cửa hàng khai</div><div className="mem-kpi">{money(sum.amount)}</div></div>
-          <div className="mem-card"><div className="mem-caption">Dòng bị thiếu</div><div className="mem-kpi">{sum.shortN}</div></div>
+          <div className="mem-card"><div className="mem-caption">Dòng bị lệch</div><div className="mem-kpi">{sum.offN}</div></div>
           <div className="mem-card"><div className="mem-caption">Truy thu</div><div className="mem-kpi">{money(sum.recovery)}</div></div>
         </div>
       )}
       {loading ? <Loading /> : error ? <ErrorBox error={error} retry={() => { acts.reload(); pays.reload(); tx.reload() }} /> : monthRows.length === 0 && detailRows.length === 0 ? (
-        <Empty title={`Chưa có số thực nhận nào của ${name.get(curId) ? storeName(name.get(curId) as string) : 'cửa hàng này'} trong kỳ này`} hint="Bấm “Thêm số thực nhận”, chọn nguồn, kỳ, nhập số trên app và đính ảnh chụp màn hình." />
+        <Empty title={`Chưa có số đối soát nào của ${name.get(curId) ? storeName(name.get(curId) as string) : 'cửa hàng này'} trong kỳ này`} hint="Bấm “Thêm doanh thu thực tế”, chọn nguồn, kỳ, nhập số trên app và đính ảnh chụp màn hình." />
       ) : (
         <div className="stack">
           <div className="mem-card" style={{ padding: 0, overflow: 'hidden' }}>
             <div className="day-head"><b>{onRange ? `Tổng ${monthLabel(ym).toLowerCase()} theo nguồn tiền` : 'Tổng cả kỳ theo nguồn tiền'}</b><span className="mem-caption">{vnDate(sumRange.from)} → {vnDate(sumRange.to)}</span></div>
             <div className="table-wrap"><table className="tbl">
-              <thead><tr><th>Nguồn</th><th className="num">Phải về (POS)</th><th className="num">Cửa hàng khai</th><th className="num">Chênh</th><th className="num">Số dòng thiếu</th><th className="num">Truy thu</th></tr></thead>
+              <thead><tr><th>Nguồn</th><th className="num">Phải về (POS)</th><th className="num">Cửa hàng khai</th><th className="num">Chênh</th><th className="num">Số dòng lệch</th><th className="num">Truy thu</th></tr></thead>
               <tbody>{bySrc.map((c) => {
                 const d = c.pos - c.amount
                 return (
                   <tr key={c.src}>
                     <td><b>{SRC_LABEL[c.src as Src] ?? c.src}</b></td><td className="num">{money(c.pos)}</td><td className="num">{money(c.amount)}</td>
-                    <td className={`num ${d > tolerance(c.pos) ? 'neg' : ''}`}><b>{d > tolerance(c.pos) ? `Thiếu ${num(d)}đ` : d < -tolerance(c.pos) ? `Dư ${num(-d)}đ` : 'Khớp'}</b></td>
-                    <td className="num">{c.shortN || '—'}</td><td className="num">{c.recovery ? money(c.recovery) : '—'}</td>
+                    <td className={`num ${d > 0 ? 'neg' : ''}`}><b>{d > 0 ? `Thiếu ${num(d)}đ` : d < 0 ? `Dư ${num(-d)}đ` : 'Khớp'}</b></td>
+                    <td className="num">{c.offN || '—'}</td><td className="num">{c.recovery ? money(c.recovery) : '—'}</td>
                   </tr>
                 )
               })}</tbody>
@@ -159,12 +156,12 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
                   <div className="day-sum">
                     <span>Phải về <b>{money(d.pos)}</b></span>
                     <span>Khai <b>{money(d.amount)}</b></span>
-                    {d.shortN > 0 ? <span className="mem-tag mem-tag-danger">{d.shortN} dòng thiếu</span> : <span className="mem-tag mem-tag-success">Khớp hết</span>}
+                    {d.offN > 0 ? <span className="mem-tag mem-tag-danger">{d.offN} dòng lệch</span> : <span className="mem-tag mem-tag-success">Khớp hết</span>}
                   </div>
                 </button>
-                {isOpen && d.items.map(({ a, pos, diff, short }) => {
-                  const over = diff < -tolerance(pos)
-                  const needs = short || a.explain || a.recovery > 0
+                {isOpen && d.items.map(({ a, pos, diff, short, off }) => {
+                  const over = diff < 0
+                  const needs = off || a.explain || a.recovery > 0
                   return (
                     <div key={a.id} className={`day-row ${short ? 'bad' : ''}`}>
                       <div className="day-main">
@@ -195,7 +192,6 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
         </div>
       )}
       {detailRows.length > limit && <div className="spread mem-caption"><span>Hiển thị {limit} / {detailRows.length}</span><button className="mem-btn mem-btn-sm" onClick={() => setLimit(limit + 150)}>Xem thêm</button></div>}
-      {importing && <SheetImport onClose={() => setImporting(false)} onDone={() => { acts.reload(); pays.reload(); tx.reload() }} />}
       {dayEntry && <DayEntry stores={stores} defaultBranch={branchId} onClose={() => setDayEntry(false)} onSaved={() => { acts.reload(); pays.reload(); tx.reload() }} />}
       {editing && <ActualForm actual={editing === 'new' ? null : editing} defaultBranch={branchId} range={range} onClose={() => setEditing(null)} onSaved={() => { acts.reload(); pays.reload(); tx.reload() }} />}
     </div>
@@ -217,25 +213,26 @@ function ActualForm({ actual, defaultBranch, range, onClose, onSaved }: { actual
   const [recStatus, setRecStatus] = useState<Actual['recovery_status']>(actual?.recovery_status ?? 'pending')
   const [file, setFile] = useState<File | null>(null)
   const [pos, setPos] = useState<number | null>(null)
+  const [known, setKnown] = useState(true)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
   useEffect(() => {
     let alive = true
     if (!branch || !from || !to || from > to) { setPos(null); return }
-    void Promise.all([listPayments(branch, from, to), listTx(branch, from, to)]).then(([p, t]) => { if (alive) setPos(expectedPos(p, t, branch, source as Src, from, to)) }).catch(() => { if (alive) setPos(null) })
+    void Promise.all([listPayments(branch, from, to), listTx(branch, from, to)]).then(([p, t]) => { if (alive) { setPos(expectedPos(p, t, branch, source as Src, from, to)); setKnown(p.length > 0) } }).catch(() => { if (alive) setPos(null) })
     return () => { alive = false }
   }, [branch, source, from, to])
 
   const diff = pos === null ? null : pos - amount
-  const short = diff !== null && pos !== null && amount > 0 && diff > tolerance(pos)
+  const off = known && diff !== null && amount > 0 && diff !== 0
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!branch) return setErr('Hãy chọn cửa hàng.')
     if (from > to) return setErr('Ngày bắt đầu phải trước ngày kết thúc.')
-    if (!amount) return setErr('Hãy nhập số thực nhận trên app.')
-    if (short && !explain.trim()) return setErr('Số khai đang thấp hơn số phải về. Hãy điền giải trình.')
+    if (!amount) return setErr('Hãy nhập doanh thu thực tế trên app.')
+    if (off && !explain.trim()) return setErr('Số khai đang lệch với số phải về. Hãy điền giải trình.')
     setBusy(true)
     setErr('')
     try {
@@ -245,14 +242,14 @@ function ActualForm({ actual, defaultBranch, range, onClose, onSaved }: { actual
         id: actual?.id, branch_id: branch, source, date_from: from, date_to: to, amount, photo_path: photo, explain: explain.trim(),
         explain_status: explain.trim() && status === 'none' ? 'explained' : status, recovery, recovery_status: recStatus,
       })
-      toast('Đã lưu số thực nhận')
+      toast('Đã lưu doanh thu thực tế')
       onSaved()
       onClose()
     } catch (e2) { setErr(errText(e2)) } finally { setBusy(false) }
   }
 
   return (
-    <Modal title={actual ? 'Sửa số thực nhận' : 'Thêm số thực nhận'} onClose={onClose}>
+    <Modal title={actual ? 'Sửa doanh thu thực tế' : 'Thêm doanh thu thực tế'} onClose={onClose}>
       <form className="stack" onSubmit={(e) => void submit(e)}>
         <div className="form-grid">
           {branches.length > 1 && (
@@ -264,19 +261,19 @@ function ActualForm({ actual, defaultBranch, range, onClose, onSaved }: { actual
           <div className="field"><label htmlFor="a-from">Từ ngày</label><input id="a-from" className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
           <div className="field"><label htmlFor="a-to">Đến ngày</label><input id="a-to" className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
         </div>
-        <div className="field"><label htmlFor="a-amt">Số thực nhận trên app (trước khi trừ nợ, quảng cáo)</label><MoneyInput id="a-amt" value={amount} onChange={setAmount} /></div>
+        <div className="field"><label htmlFor="a-amt">Doanh thu thực tế trên app (trước khi trừ nợ, quảng cáo)</label><MoneyInput id="a-amt" value={amount} onChange={setAmount} /></div>
         {pos !== null && (
-          <div className={`alert ${short ? 'warn' : ''}`}>
+          <div className={`alert ${off ? 'warn' : ''}`}>
             <div>
               Số phải về theo POS cho kỳ này: <b>{money(pos)}</b>.{' '}
-              {amount > 0 && (short ? <>Bạn khai thấp hơn <b>{money(diff!)}</b>, cần giải trình.</> : <>Số khai khớp hoặc cao hơn số POS.</>)}
+              {amount > 0 && (off ? <>Bạn khai {diff! > 0 ? 'thấp hơn' : 'cao hơn'} <b>{money(Math.abs(diff!))}</b>, cần giải trình.</> : <>Số khai khớp số POS.</>)}
             </div>
           </div>
         )}
         <div className="field"><label htmlFor="a-photo">Ảnh chụp màn hình app</label>
           <input id="a-photo" className="input" type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           {actual?.photo_path && !file && <span className="mem-caption">Đã có ảnh. Chọn ảnh mới nếu muốn thay.</span>}</div>
-        <div className="field"><label htmlFor="a-ex">Giải trình {short && <span className="neg">(bắt buộc)</span>}</label>
+        <div className="field"><label htmlFor="a-ex">Giải trình {off && <span className="neg">(bắt buộc)</span>}</label>
           <textarea id="a-ex" className="input" value={explain} onChange={(e) => setExplain(e.target.value)} placeholder="Ví dụ: Hủy 3 đơn, khách hoàn tiền" /></div>
         {canEdit && (
           <div className="form-grid">
@@ -299,92 +296,23 @@ function ActualForm({ actual, defaultBranch, range, onClose, onSaved }: { actual
   )
 }
 
-function SheetImport({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const { branches } = useAuth()
-  const toast = useToast()
-  const [year, setYear] = useState(new Date().getFullYear())
-  const [file, setFile] = useState<File | null>(null)
-  const [res, setRes] = useState<SheetResult | null>(null)
-  const [withDed, setWithDed] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const name = new Map(branches.map((b) => [b.id, b.name]))
+const REASONS = ['Khách đổi món, phải xóa bill đã trả', 'Bấm nhầm phương thức thanh toán', 'App lệch đối soát', 'Khách trả thiếu hoặc thừa']
 
-  async function read(f: File | null, y: number) {
-    setFile(f); setRes(null); setErr('')
-    if (!f) return
-    try { setRes(parseReconSheets(await readSheets(f), branches, y)) } catch (e) { setErr(errText(e)) }
-  }
-  async function run() {
-    if (!res) return
-    setBusy(true); setErr('')
-    try {
-      const n = await saveActuals(res.actuals.map(({ pos: _p, ...a }) => a))
-      let d = 0
-      if (withDed) {
-        for (const x of res.deductions) {
-          const old = (await listDeductions(x.branch_id, x.from, x.to)).find((o) => o.kind === x.kind && o.source === x.source && o.date_from === x.from && o.date_to === x.to)
-          await saveDeduction({ id: old?.id, branch_id: x.branch_id, date_from: x.from, date_to: x.to, kind: x.kind, source: x.source, amount: x.amount, note: 'Nhập từ file đối soát' })
-          d++
-        }
-      }
-      toast(`Đã nhập ${n} dòng thực nhận${withDed ? ` và ${d} khoản bị trừ` : ''}`)
-      onDone(); onClose()
-    } catch (e) { setErr(errText(e)) } finally { setBusy(false) }
-  }
-  const sum = (f: (a: SheetResult['actuals'][number]) => number) => (res?.actuals ?? []).reduce((a, x) => a + f(x), 0)
+interface CashRow { kind: 'expense' | 'income'; note: string; amount: string; file: File | null }
 
-  return (
-    <Modal title="Nhập số liệu từ file đối soát của kế toán" onClose={onClose} wide>
-      <div className="stack">
-        <div className="mem-caption">
-          Mở Google Sheet đối soát → Tệp → Tải xuống → Microsoft Excel (.xlsx), rồi chọn file đó ở đây. Hệ thống đọc các sheet “ĐS DT …” của từng cửa hàng:
-          cột <b>Thực nhận (kế toán nhập)</b> thành số thực nhận, phần thiếu so với <b>Thực tế</b> thành truy thu, cột <b>Giải trình</b>, cùng quảng cáo và trả vay Grab.
-          Nhập lại cùng file sẽ ghi đè, không bị nhân đôi.
-        </div>
-        <div className="form-grid">
-          <div className="field"><label htmlFor="si-file">File Excel</label><input id="si-file" className="input" type="file" accept=".xlsx,.xls" onChange={(e) => void read(e.target.files?.[0] ?? null, year)} /></div>
-          <div className="field"><label htmlFor="si-year">Năm của các ngày trong file</label>
-            <input id="si-year" className="input" type="number" value={year} onChange={(e) => { const y = Number(e.target.value); setYear(y); if (file) void read(file, y) }} /></div>
-        </div>
-        {res && (
-          res.stores.length === 0 ? <div className="alert bad">Không tìm thấy sheet “ĐS DT …” nào đọc được. {res.skipped.length > 0 && `Đã bỏ qua: ${res.skipped.join(', ')}`}</div> : (
-            <>
-              <div className="table-wrap"><table className="tbl">
-                <thead><tr><th>Sheet</th><th>Cửa hàng</th><th className="num">Số ngày</th></tr></thead>
-                <tbody>{res.stores.map((s) => <tr key={s.sheet}><td>{s.sheet}</td><td>{name.get(s.branchId) ?? '—'}</td><td className="num">{s.days}</td></tr>)}</tbody>
-              </table></div>
-              <div className="mem-grid-3">
-                <div><div className="mem-caption">Dòng thực nhận</div><div className="mem-kpi">{num(res.actuals.length)}</div></div>
-                <div><div className="mem-caption">Tổng truy thu phát hiện</div><div className="mem-kpi">{money(sum((a) => a.recovery))}</div></div>
-                <div><div className="mem-caption">Quảng cáo + trả vay</div><div className="mem-kpi">{money(res.deductions.reduce((a, d) => a + d.amount, 0))}</div></div>
-              </div>
-              <label className="row"><input type="checkbox" checked={withDed} onChange={(e) => setWithDed(e.target.checked)} /> Ghi cả khoản bị trừ (quảng cáo, trả vay Grab) vào chi phí</label>
-              {res.skipped.length > 0 && <div className="mem-caption">Bỏ qua: {res.skipped.join(', ')}</div>}
-            </>
-          )
-        )}
-        {err && <div className="alert bad" role="alert">{err}</div>}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button className="mem-btn" onClick={onClose}>Hủy</button>
-          <button className="mem-btn mem-btn-primary" disabled={busy || !res || res.actuals.length === 0} onClick={() => void run()}>{busy ? 'Đang nhập...' : 'Nhập vào hệ thống'}</button>
-        </div>
-      </div>
-    </Modal>
-  )
-}
-
-
-/** Nhập số thực nhận theo ngày: chọn cửa hàng và ngày, điền số trên app của từng nguồn một lượt. */
+/** Nhập doanh thu thực tế theo ngày: số trên từng app, chi tiền mặt và thu khác trong ngày, giải trình khi lệch. */
 function DayEntry({ stores, defaultBranch, onClose, onSaved }: { stores: { id: string; name: string }[]; defaultBranch: string; onClose: () => void; onSaved: () => void }) {
   const toast = useToast()
   const [branch, setBranch] = useState(stores.find((b) => b.id === defaultBranch)?.id ?? stores[0]?.id ?? '')
-  const [date, setDate] = useState(() => new Date(Date.now() - 86_400_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10))
+  const [date, setDate] = useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10))
   const [amounts, setAmounts] = useState<Record<string, string>>({})
   const [explains, setExplains] = useState<Record<string, string>>({})
   const [files, setFiles] = useState<Record<string, File | null>>({})
   const [exist, setExist] = useState<Record<string, Actual>>({})
   const [pos, setPos] = useState<Record<string, number>>({})
+  const [hasPos, setHasPos] = useState(true)
+  const [booked, setBooked] = useState<Tx[]>([])
+  const [rows, setRows] = useState<CashRow[]>([])
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -392,7 +320,7 @@ function DayEntry({ stores, defaultBranch, onClose, onSaved }: { stores: { id: s
   useEffect(() => {
     let alive = true
     if (!branch || !date) return
-    setLoading(true); setErr('')
+    setLoading(true); setErr(''); setRows([])
     void Promise.all([listActuals(branch, date, date), listPayments(branch, date, date), listTx(branch, date, date)]).then(([a, p, t]) => {
       if (!alive) return
       const ex: Record<string, Actual> = {}
@@ -401,67 +329,118 @@ function DayEntry({ stores, defaultBranch, onClose, onSaved }: { stores: { id: s
       setAmounts(Object.fromEntries(Object.values(ex).map((x) => [x.source, String(x.amount)])))
       setExplains(Object.fromEntries(Object.values(ex).map((x) => [x.source, x.explain])))
       setFiles({})
+      setHasPos(p.length > 0)
+      setBooked(t.filter((x) => x.method === 'cash' && x.tx_date === date && !x.external_key?.startsWith('recon|')))
       setPos(Object.fromEntries(ENTRY_SRC.map((sc) => [sc, expectedPos(p, t, branch, sc, date, date)])))
     }).catch((e) => { if (alive) setErr(errText(e)) }).finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [branch, date])
 
-  const val = (sc: string) => (amounts[sc] === undefined || amounts[sc] === '' ? null : Number(amounts[sc].replace(/\D/g, '')))
-  const shortOf = (sc: string) => { const v = val(sc); const ps = pos[sc] ?? 0; return v !== null && ps - v > tolerance(ps) ? ps - v : 0 }
+  const toNum = (v: string) => Number(v.replace(/\D/g, '')) || 0
+  const fmt = (v: string) => (v === '' ? '' : toNum(v).toLocaleString('vi-VN'))
+  const val = (sc: string) => (amounts[sc] === undefined || amounts[sc] === '' ? null : toNum(amounts[sc]))
+  const cashDelta = rows.reduce((t, r) => t + (r.kind === 'income' ? 1 : -1) * toNum(r.amount), 0)
+  const posOf = (sc: string) => (pos[sc] ?? 0) + (sc === 'cash' ? cashDelta : 0)
+  /** Số phải về trừ số khai: dương là thiếu, âm là dư. Chưa có iPOS thì chưa so được. */
+  const diffOf = (sc: string) => { const v = val(sc); return v === null || !hasPos ? 0 : posOf(sc) - v }
+  const filled = ENTRY_SRC.filter((sc) => val(sc) !== null)
+  const total = filled.reduce((t, sc) => t + diffOf(sc), 0)
+  const anyOff = filled.some((sc) => diffOf(sc) !== 0)
+  const main = ENTRY_SRC.filter((sc) => (pos[sc] ?? 0) !== 0 || exist[sc] || val(sc) !== null || !hasPos)
+  const rest = ENTRY_SRC.filter((sc) => !main.includes(sc))
+  const setRow = (i: number, r: Partial<CashRow>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...r } : x)))
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    const rows = ENTRY_SRC.filter((sc) => val(sc) !== null)
-    if (rows.length === 0) return setErr('Hãy nhập số thực nhận của ít nhất một nguồn.')
-    for (const sc of rows) if (shortOf(sc) > 0 && !(explains[sc] ?? '').trim()) return setErr(`${SRC_LABEL[sc]}: đang thấp hơn số phải về, hãy điền giải trình.`)
+    const out = ENTRY_SRC.filter((sc) => val(sc) !== null)
+    if (out.length === 0 && rows.length === 0) return setErr('Hãy nhập doanh thu thực tế của ít nhất một nguồn.')
+    for (const sc of out) if (diffOf(sc) !== 0 && !(explains[sc] ?? '').trim()) return setErr(`${SRC_LABEL[sc]}: đang lệch với số phải về, hãy điền giải trình.`)
+    for (const r of rows) if (!r.note.trim() || toNum(r.amount) <= 0) return setErr('Mỗi khoản chi hoặc thu thêm cần có nội dung và số tiền.')
     setBusy(true); setErr('')
     try {
-      const out: Omit<Actual, 'id'>[] = []
-      for (const sc of rows) {
+      const left = [...rows]
+      for (const r of rows) {
+        const receipt = r.file ? await uploadReceipt(branch, await compressImage(r.file)) : null
+        await addTx({ branch_id: branch, tx_date: date, type: r.kind, category_id: null, amount: toNum(r.amount), method: 'cash', note: `[Cửa hàng] ${r.note.trim()}`, receipt_path: receipt, source: 'manual', external_key: null })
+        left.shift()
+        setRows([...left])
+      }
+      const acts: Omit<Actual, 'id'>[] = []
+      for (const sc of out) {
         const old = exist[sc]
         const photo = files[sc] ? await uploadReceipt(branch, await compressImage(files[sc] as File)) : old?.photo_path ?? null
         const ex = (explains[sc] ?? '').trim()
-        out.push({
+        acts.push({
           branch_id: branch, source: sc, date_from: date, date_to: date, amount: val(sc) as number, photo_path: photo, explain: ex,
           explain_status: old?.explain_status === 'approved' && ex === old.explain ? 'approved' : ex ? 'explained' : 'none',
           recovery: old?.recovery ?? 0, recovery_status: old?.recovery_status ?? 'pending',
         })
       }
-      await saveActuals(out)
-      toast(`Đã lưu ${out.length} nguồn của ngày ${vnDate(date)}`); onSaved(); onClose()
+      if (acts.length) await saveActuals(acts)
+      toast(`Đã lưu ngày ${vnDate(date)}: ${acts.length} nguồn, ${rows.length} khoản tiền mặt`); onSaved(); onClose()
     } catch (e2) { setErr(errText(e2)) } finally { setBusy(false) }
   }
 
+  const card = (sc: Src) => {
+    const v = val(sc); const df = diffOf(sc)
+    return (
+      <div key={sc} className="mem-card stack" style={{ boxShadow: 'none', padding: '12px 14px', borderColor: df ? 'var(--mem-danger)' : undefined }}>
+        <div className="spread">
+          <b>{SRC_LABEL[sc]}</b>
+          <span className="mem-caption">{hasPos ? <>iPOS phải về: <b>{money(posOf(sc))}</b></> : 'Chưa có số iPOS'}{v !== null && hasPos && (df ? <> · <span className="neg">{df > 0 ? 'Thiếu' : 'Dư'} {money(Math.abs(df))}</span></> : <> · <span style={{ color: '#3b9260' }}>Khớp</span></>)}</span>
+        </div>
+        <div className="form-grid">
+          <div className="field"><label htmlFor={`de-a-${sc}`}>{sc === 'cash' ? 'Tiền mặt thực tế (sau khi trừ chi)' : 'Doanh thu thực tế'}</label>
+            <input id={`de-a-${sc}`} className="input" inputMode="numeric" placeholder="Để trống nếu không có" value={fmt(amounts[sc] ?? '')} onChange={(e) => setAmounts({ ...amounts, [sc]: e.target.value.replace(/\D/g, '') })} /></div>
+          <div className="field"><label htmlFor={`de-f-${sc}`}>Ảnh chụp app</label>
+            <input id={`de-f-${sc}`} className="input" type="file" accept="image/*" onChange={(e) => setFiles({ ...files, [sc]: e.target.files?.[0] ?? null })} />
+            {exist[sc]?.photo_path && !files[sc] && <span className="mem-caption">Đã có ảnh</span>}</div>
+        </div>
+        {(df !== 0 || (explains[sc] ?? '') !== '') && (
+          <div className="field"><label htmlFor={`de-e-${sc}`}>Giải trình {df !== 0 && <span className="neg">(bắt buộc)</span>}</label>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              {REASONS.map((r) => <button type="button" key={r} className="mem-btn mem-btn-sm" onClick={() => setExplains({ ...explains, [sc]: (explains[sc] ?? '').trim() ? `${explains[sc]}. ${r}` : r })}>{r}</button>)}
+            </div>
+            <textarea id={`de-e-${sc}`} className="input" rows={2} placeholder="Ghi rõ: bill nào, vì sao, đã xử lý thế nào" value={explains[sc] ?? ''} onChange={(e) => setExplains({ ...explains, [sc]: e.target.value })} /></div>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <Modal title="Nhập số thực nhận theo ngày" onClose={onClose} wide>
+    <Modal title="Nhập doanh thu thực tế theo ngày" onClose={onClose} wide>
       <form className="stack" onSubmit={(e) => void submit(e)}>
         <div className="form-grid">
           {stores.length > 1 && <div className="field"><label htmlFor="de-br">Cửa hàng</label><select id="de-br" className="input" value={branch} onChange={(e) => setBranch(e.target.value)}>{stores.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>}
           <div className="field"><label htmlFor="de-date">Ngày</label><input id="de-date" className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
         </div>
-        <div className="mem-caption">Nhập số tiền thực nhận trên từng app (trước khi trừ nợ, quảng cáo), đính ảnh chụp màn hình. Nguồn nào hôm đó không có thì để trống. Mở lại đúng cửa hàng và ngày để sửa.</div>
+        <div className="mem-caption">Nhập số trước khi trừ nợ, quảng cáo. Ca tối nhập số cả ngày, lưu đè.</div>
+        {!loading && !hasPos && <div className="alert warn"><div>Hệ thống chưa có báo cáo iPOS của ngày này nên chưa so được. Bạn vẫn khai doanh thu thực tế. Khi kế toán nhập iPOS mà số lệch, mục này sẽ nhắc bạn giải trình ở Tổng quan cửa hàng.</div></div>}
         {loading ? <Loading /> : (
           <div className="stack">
-            {ENTRY_SRC.map((sc) => {
-              const v = val(sc); const ps = pos[sc] ?? 0; const sh = shortOf(sc)
-              return (
-                <div key={sc} className="mem-card stack" style={{ boxShadow: 'none', padding: '12px 14px', borderColor: sh ? 'var(--mem-danger)' : undefined }}>
-                  <div className="spread">
-                    <b>{SRC_LABEL[sc]}</b>
-                    <span className="mem-caption">Phải về theo POS: <b>{money(ps)}</b>{v !== null && (sh ? <> · <span className="neg">Thiếu {money(sh)}</span></> : <> · <span style={{ color: '#3b9260' }}>Khớp</span></>)}</span>
-                  </div>
-                  <div className="form-grid">
-                    <div className="field"><label htmlFor={`de-a-${sc}`}>Số thực nhận trên app</label>
-                      <input id={`de-a-${sc}`} className="input" inputMode="numeric" placeholder="Để trống nếu không có" value={amounts[sc] === undefined || amounts[sc] === '' ? '' : Number(amounts[sc].replace(/\D/g, '')).toLocaleString('vi-VN')} onChange={(e) => setAmounts({ ...amounts, [sc]: e.target.value.replace(/\D/g, '') })} /></div>
-                    <div className="field"><label htmlFor={`de-f-${sc}`}>Ảnh chụp app</label>
-                      <input id={`de-f-${sc}`} className="input" type="file" accept="image/*" onChange={(e) => setFiles({ ...files, [sc]: e.target.files?.[0] ?? null })} />
-                      {exist[sc]?.photo_path && !files[sc] && <span className="mem-caption">Đã có ảnh</span>}</div>
-                  </div>
-                  {sh > 0 && <div className="field"><label htmlFor={`de-e-${sc}`}>Giải trình <span className="neg">(bắt buộc)</span></label>
-                    <textarea id={`de-e-${sc}`} className="input" rows={2} placeholder="Ví dụ: Hủy 3 đơn, khách hoàn tiền" value={explains[sc] ?? ''} onChange={(e) => setExplains({ ...explains, [sc]: e.target.value })} /></div>}
+            {main.map(card)}
+            {rest.length > 0 && <details><summary className="mem-caption" style={{ cursor: 'pointer' }}>Nguồn hôm nay không có doanh thu ({rest.map((x) => SRC_LABEL[x]).join(', ')})</summary><div className="stack" style={{ marginTop: 8 }}>{rest.map(card)}</div></details>}
+            {filled.length > 1 && hasPos && (
+              <div className={`alert ${anyOff ? 'warn' : ''}`}><div>
+                {anyOff ? (total === 0 ? <>Tổng các phương thức <b>khớp</b>, chỉ lệch giữa phương thức này sang phương thức kia. Vẫn cần ghi giải trình cho từng dòng lệch.</>
+                  : total > 0 ? <>Tổng đang <b>thiếu {money(total)}</b>.</> : <>Tổng đang <b>dư {money(-total)}</b>.</>) : <>Tất cả các nguồn đã khớp.</>}
+              </div></div>
+            )}
+            <div className="mem-card stack" style={{ boxShadow: 'none', padding: '12px 14px' }}>
+              <b>Tiền mặt chi và thu thêm trong ngày</b>
+              {booked.map((b) => <div key={b.id} className="spread mem-caption"><span>{b.type === 'income' ? 'Thu' : 'Chi'}: {b.note || '—'}</span><b>{money(b.amount)}</b></div>)}
+              {rows.map((r, i) => (
+                <div key={i} className="form-grid" style={{ alignItems: 'end' }}>
+                  <div className="field"><label htmlFor={`cr-k-${i}`}>Loại</label><select id={`cr-k-${i}`} className="input" value={r.kind} onChange={(e) => setRow(i, { kind: e.target.value as CashRow['kind'] })}><option value="expense">Chi</option><option value="income">Thu thêm</option></select></div>
+                  <div className="field"><label htmlFor={`cr-n-${i}`}>Nội dung</label><input id={`cr-n-${i}`} className="input" value={r.note} placeholder={r.kind === 'expense' ? 'Ví dụ: mua đá, gas' : 'Ví dụ: khách đền ly, bán dầu'} onChange={(e) => setRow(i, { note: e.target.value })} /></div>
+                  <div className="field"><label htmlFor={`cr-a-${i}`}>Số tiền</label><input id={`cr-a-${i}`} className="input" inputMode="numeric" value={fmt(r.amount)} onChange={(e) => setRow(i, { amount: e.target.value.replace(/\D/g, '') })} /></div>
+                  <div className="field"><label htmlFor={`cr-f-${i}`}>Ảnh hóa đơn</label><input id={`cr-f-${i}`} className="input" type="file" accept="image/*" onChange={(e) => setRow(i, { file: e.target.files?.[0] ?? null })} /></div>
+                  <button type="button" className="mem-btn mem-btn-sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>Bỏ dòng</button>
                 </div>
-              )
-            })}
+              ))}
+              <div><button type="button" className="mem-btn mem-btn-sm" onClick={() => setRows([...rows, { kind: 'expense', note: '', amount: '', file: null }])}>Thêm khoản chi hoặc thu thêm</button></div>
+              <div className="mem-caption">Ghi sai thì báo kế toán sửa, cửa hàng chỉ thêm được, không tự sửa hay xóa.</div>
+            </div>
           </div>
         )}
         {err && <div className="alert bad" role="alert">{err}</div>}

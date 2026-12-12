@@ -20,7 +20,7 @@ const CCDC = 'Hóa phẩm, CCDC, văn phòng phẩm'
 const SUPPLIES = 'Vật tư tiêu hao (bao bì, túi, giấy, ca đong)'
 const SHIP = 'Ship, vận chuyển'
 const SHIP_NCC = 'Ship nguyên vật liệu từ NCC'
-const SHIP_EVENT = 'Ship sự kiện'
+const SHIP_EVENT = 'Chi phí sự kiện (ship, mua đồ, vật phẩm)'
 const SHIP_HOTLINE = 'Ship hàng cho khách (hotline)'
 const INTERNAL = 'Vận chuyển nội bộ (bếp - cửa hàng, thuê xe, lái xe)'
 

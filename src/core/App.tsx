@@ -2,9 +2,11 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
 import { Layout } from './Layout'
 import { Login } from './Login'
+import { NewPasswordForm } from './Password'
+import { openedFromRecovery } from './supabase'
 import { Loading, ToastProvider } from './ui'
 import { modules } from '../modules/registry'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 function Guard({ perm, children }: { perm: string; children: ReactNode }) {
   const { can } = useAuth()
@@ -16,8 +18,19 @@ function Guard({ perm, children }: { perm: string; children: ReactNode }) {
 
 function Routed() {
   const { loading, loggedIn, blocked, can, signOut } = useAuth()
+  const [recovery, setRecovery] = useState(openedFromRecovery)
   if (loading) return <Loading />
   if (!loggedIn) return <Login />
+  if (recovery) {
+    return (
+      <div className="login-wrap">
+        <div className="mem-card login-card stack">
+          <h1 className="page-title" style={{ fontSize: 22 }}>Đặt mật khẩu mới</h1>
+          <NewPasswordForm onDone={() => setRecovery(false)} />
+        </div>
+      </div>
+    )
+  }
   if (blocked) {
     return (
       <div className="login-wrap">

@@ -87,7 +87,7 @@ export default function Utilities() {
             <Kpi title="Điện" unit="kWh" used={calc.e.used} perDay={calc.e.perDay} proj={calc.projE} est={calc.estE} actualUse={actual?.kwh ?? null} actualCost={actual?.electric_cost ?? null} />
             <Kpi title="Nước" unit="m³" used={calc.w.used} perDay={calc.w.perDay} proj={calc.projW} est={calc.estW} actualUse={actual?.m3 ?? null} actualCost={actual?.water_cost ?? null} />
           </div>
-          <div className="mem-caption">Tiền ước tính = lượng dùng bình quân mỗi ngày × số ngày trong tháng, tính theo bậc thang, cộng VAT {Math.round(t.vat * 100)}%. Cuối tháng bấm “Chốt số thật” để thay bằng số trên hóa đơn.</div>
+          <div className="mem-caption">Tiền ước tính, gồm VAT {Math.round(t.vat * 100)}%. Cuối tháng bấm “Chốt số thật”.</div>
           <div className="mem-card">
             <div className="section-title">Chỉ số đã ghi</div>
             {calc.inMonth.length === 0 ? <Empty title="Tháng này chưa có chỉ số nào" hint="Cuối ca tối, chụp đồng hồ điện, nước rồi bấm “Ghi chỉ số hôm nay”." /> : (
@@ -151,7 +151,7 @@ function MeterForm({ branch, onClose, onSaved }: { branch: string; onClose: () =
           <div className="field"><label htmlFor="mt-wf">Ảnh đồng hồ nước</label><input id="mt-wf" className="input" type="file" accept="image/*" onChange={(x) => setWf(x.target.files?.[0] ?? null)} /></div>
         </div>
         <div className="field"><label htmlFor="mt-n">Ghi chú</label><input id="mt-n" className="input" value={note} onChange={(x) => setNote(x.target.value)} /></div>
-        <div className="mem-caption">Ghi chỉ số hiện trên đồng hồ (số cộng dồn), app tự tính lượng dùng mỗi ngày. Ghi lại cùng ngày thì số cũ được thay.</div>
+        <div className="mem-caption">Ghi số đang hiện trên đồng hồ.</div>
         {err && <div className="alert bad" role="alert">{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="mem-btn" onClick={onClose}>Hủy</button><button className="mem-btn mem-btn-primary" disabled={busy}>{busy ? 'Đang lưu...' : 'Lưu'}</button></div>
       </form>

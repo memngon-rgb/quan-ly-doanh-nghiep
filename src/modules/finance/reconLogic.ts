@@ -8,7 +8,7 @@ export type Src = 'cash' | 'momo' | 'grab' | 'shopee' | 'be' | 'gsm' | 'transfer
 export const SRC_LABEL: Record<Src, string> = {
   cash: 'Tiền mặt', momo: 'MoMo', grab: 'Grab', shopee: 'ShopeeFood', be: 'Be Food', gsm: 'Xanh SM', transfer: 'Chuyển khoản', other: 'Khác',
 }
-/** Các nguồn cửa hàng phải khai số thực nhận */
+/** Các nguồn cửa hàng phải khai doanh thu thực tế */
 export const ENTRY_SRC: Src[] = ['cash', 'momo', 'grab', 'shopee', 'be', 'gsm', 'transfer']
 /** Nguồn mà sao kê ghi rõ cửa hàng (đối soát được từng cửa hàng) */
 const BRANCH_ON_STATEMENT: Src[] = ['momo', 'grab']
@@ -112,10 +112,43 @@ export function expectedPos(payments: Payment[], tx: Tx[], branchId: string, src
   return pos + inc - exp
 }
 
+/** Chỉ dùng khi so số cửa hàng khai với sao kê app (có phí, làm tròn). So với POS thì lệch đồng nào hiện đồng đó. */
 export const tolerance = (base: number) => Math.max(50_000, Math.abs(base) * 0.01)
 
+/* ---------- Tiền mặt theo đợt nộp (thứ 2, thứ 6) ---------- */
+export interface CashBatch {
+  due: string; from: string; to: string
+  declared: number; bank: number
+  status: 'match' | 'short' | 'over' | 'waiting' | 'upcoming'
+}
+
+/** Chỉ tính đợt nằm trọn trong khoảng ngày đã chọn. Tiền nộp từ ngày đến hạn tới trước hạn kế tiếp thuộc về đợt đó. */
+export function cashBatches(i: ReconInput, bank: BankRow[]): CashBatch[] {
+  const due = (d: string) => expectedArrival(d, 'cash', i.holidays)
+  const groups = new Map<string, string[]>()
+  for (let d = i.from; d <= i.to; d = addDays(d, 1)) groups.set(due(d), [...(groups.get(due(d)) ?? []), d])
+  const out: CashBatch[] = []
+  for (const [at, days] of groups) {
+    const from = days[0], to = days[days.length - 1]
+    if (due(addDays(from, -1)) === at || due(addDays(to, 1)) === at) continue
+    const mine = i.actuals.filter((a) => a.source === 'cash' && a.date_from >= from && a.date_from <= to)
+    const waiting = i.branches.filter((b) => b.name.trim().toUpperCase() !== 'CÔNG TY').some((b) => days.some((d) =>
+      expectedPos(i.payments, i.tx, b.id, 'cash', d, d) > 0 &&
+      !i.actuals.some((a) => a.source === 'cash' && a.branch_id === b.id && a.date_from <= d && a.date_to >= d)))
+    const next = due(addDays(to, 1))
+    const declared = mine.reduce((t, a) => t + a.amount, 0)
+    const got = bank.filter((x) => x.src === 'cash' && x.tx.tx_date >= at && x.tx.tx_date < next).reduce((t, x) => t + x.tx.amount, 0)
+    if (!waiting && declared === 0 && got === 0) continue
+    const status = at > i.today || (at === i.today && got === 0) ? 'upcoming'
+      : waiting ? 'waiting' : got === declared ? 'match' : got < declared ? 'short' : 'over'
+    out.push({ due: at, from, to, declared, bank: got, status })
+  }
+  return out
+}
+
 /* ---------- Tổng hợp đối soát ---------- */
-export interface BranchRow { src: Src; pos: number; entered: number | null; diff: number | null; bank: number | null }
+/** missing: số ngày có doanh thu mà cửa hàng chưa khai; những ngày đó không tính vào diff. */
+export interface BranchRow { src: Src; pos: number; entered: number | null; missing: number; diff: number | null; bank: number | null }
 export interface BranchView {
   id: string; name: string; rows: BranchRow[]
   thucTe: number; entered: number; shortfall: number; waiting: number
@@ -153,14 +186,21 @@ export function buildRecon(i: ReconInput) {
       const has = mine.length > 0
       const entered = has ? mine.reduce((a, x) => a + x.amount, 0) : null
       if (pos === 0 && !has) continue
-      rows.push({ src, pos, entered, diff: entered === null ? null : pos - entered, bank: BRANCH_ON_STATEMENT.includes(src) ? bankSum(src, id) : null })
+      let missing = 0, missingPos = 0
+      for (let d = i.from; d <= i.to; d = addDays(d, 1)) {
+        if (mine.some((a) => a.date_from <= d && a.date_to >= d)) continue
+        const p = expectedPos(i.payments, i.tx, id, src, d, d)
+        if (p > 0) { missing++; missingPos += p }
+      }
+      rows.push({ src, pos, entered, missing, diff: entered === null ? null : pos - missingPos - entered, bank: BRANCH_ON_STATEMENT.includes(src) ? bankSum(src, id) : null })
     }
     return {
       id, name: i.branches.find((b) => b.id === id)?.name ?? '—', rows,
       thucTe: rows.reduce((a, r) => a + r.pos, 0),
       entered: rows.reduce((a, r) => a + (r.entered ?? 0), 0),
-      shortfall: rows.reduce((a, r) => a + (r.diff !== null && r.diff > tolerance(r.pos) ? r.diff : 0), 0),
-      waiting: rows.filter((r) => r.entered === null).length,
+      // Tổng đúng bằng 0 là chỉ bấm nhầm phương thức, không tính thiếu; còn lại không bù trừ để khoản thiếu không bị che
+      shortfall: rows.reduce((a, r) => a + (r.diff ?? 0), 0) === 0 ? 0 : rows.reduce((a, r) => a + Math.max(0, r.diff ?? 0), 0),
+      waiting: rows.filter((r) => r.entered === null || r.missing > 0).length,
     }
   }).sort((a, b) => a.name.localeCompare(b.name))
 
@@ -168,7 +208,7 @@ export function buildRecon(i: ReconInput) {
     const rows = views.flatMap((v) => v.rows.filter((r) => r.src === src))
     const pos = src === 'other' ? i.payments.filter((p) => posSource(p.method) === 'other').reduce((a, p) => a + p.amount, 0) : rows.reduce((a, r) => a + r.pos, 0)
     const entered = rows.reduce((a, r) => a + (r.entered ?? 0), 0)
-    const branchesEntered = rows.filter((r) => r.entered !== null).length
+    const branchesEntered = rows.filter((r) => r.entered !== null && r.missing === 0).length
     // Chuyển khoản của khách và các khoản chưa nhận ra nguồn đều nằm ở nhóm “khác” trên sao kê
     const b = src === 'transfer' ? bankSum('other') : src === 'other' ? 0 : bankSum(src)
     const allIn = rows.length > 0 && branchesEntered === rows.length
@@ -193,5 +233,5 @@ export function buildRecon(i: ReconInput) {
 
   const unknown = bankIn.filter((b) => b.src === 'other')
   const unassigned = bankIn.filter((b) => BRANCH_ON_STATEMENT.includes(b.src) && !b.branchId)
-  return { views, company, unknown, unassigned, bankCount: bank.length }
+  return { views, company, cash: cashBatches(i, bank), unknown, unassigned, bankCount: bank.length }
 }

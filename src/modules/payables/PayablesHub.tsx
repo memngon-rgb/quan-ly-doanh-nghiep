@@ -6,6 +6,7 @@ import { listTx } from '../finance/api'
 import type { Tx } from '../finance/types'
 import { listAccounts, listOrders, listPartners } from './api'
 import DebtTab from './DebtTab'
+import InventoryTab from './InventoryTab'
 import PartnersTab from './PartnersTab'
 
 /**
@@ -16,7 +17,7 @@ export default function PayablesHub({ scope }: { scope: 'goods' | 'operating' })
   const { can } = useAuth()
   const canEdit = can('payable.edit')
   const op = scope === 'operating'
-  const [tab, setTab] = useState<'debt' | 'partners'>('debt')
+  const [tab, setTab] = useState<'ivt' | 'debt' | 'partners'>(op ? 'debt' : 'ivt')
   const d = useAsync(async () => {
     const [orders, partners, accounts] = await Promise.all([listOrders(), listPartners(), listAccounts()])
     // Sổ chi dùng để đối chiếu lệnh đã chi; người không có quyền xem sổ thì bỏ qua phần này
@@ -29,12 +30,15 @@ export default function PayablesHub({ scope }: { scope: 'goods' | 'operating' })
     <div className="stack">
       <PageHead
         title={op ? 'Chi phí vận hành' : 'Công nợ nhà cung cấp'}
-        sub={op ? 'Lương, thuê mặt bằng, vận chuyển, tạm ứng: các lệnh chi chờ duyệt và đã chi, gom theo đối tác và nhóm chi phí.' : 'Theo dõi các lệnh chi còn nợ, gom theo nhà cung cấp và số tài khoản, tự đối chiếu với sao kê.'} />
+        sub={op ? 'Lương, thuê mặt bằng, vận chuyển, tạm ứng: các lệnh chi chờ duyệt và đã chi, gom theo đối tác và nhóm chi phí.' : 'Nợ hàng hóa tính theo Inventory (từ lúc nhận hàng). Lệnh chuyển tiền là bước trả, tự đối chiếu với sao kê.'} />
       <div className="seg" role="tablist" aria-label="Mục" style={{ alignSelf: 'flex-start' }}>
-        <button role="tab" aria-selected={tab === 'debt'} className={tab === 'debt' ? 'on' : ''} onClick={() => setTab('debt')}>{op ? 'Chi phí' : 'Công nợ'}</button>
+        {!op && <button role="tab" aria-selected={tab === 'ivt'} className={tab === 'ivt' ? 'on' : ''} onClick={() => setTab('ivt')}>Còn nợ</button>}
+        <button role="tab" aria-selected={tab === 'debt'} className={tab === 'debt' ? 'on' : ''} onClick={() => setTab('debt')}>{op ? 'Chi phí' : 'Lệnh chuyển tiền'}</button>
         <button role="tab" aria-selected={tab === 'partners'} className={tab === 'partners' ? 'on' : ''} onClick={() => setTab('partners')}>{op ? 'Đối tác' : 'Nhà cung cấp'}</button>
       </div>
-      {d.loading && !d.data ? <Loading /> : d.error || !d.data ? <ErrorBox error={d.error} retry={d.reload} /> : tab === 'debt'
+      {d.loading && !d.data ? <Loading /> : d.error || !d.data ? <ErrorBox error={d.error} retry={d.reload} /> : tab === 'ivt'
+        ? <InventoryTab data={d.data} canEdit={canEdit} />
+        : tab === 'debt'
         ? <DebtTab data={d.data} reload={d.reload} canEdit={canEdit} scope={scope} goPartners={() => setTab('partners')} />
         : <PartnersTab data={d.data} reload={d.reload} canEdit={canEdit} kindFilter={op ? 'operating' : 'supplier'} />}
     </div>

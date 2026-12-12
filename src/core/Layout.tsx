@@ -2,19 +2,24 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from './auth'
 import { IconLogout } from './icons'
+import { NewPasswordForm } from './Password'
 import { isDemo } from './supabase'
+import { Modal } from './ui'
 import { fetchCompanyTheme, useTheme } from './theme'
 import { resetDemo } from './demo'
 import { ROLE_LABEL, type AppModule } from './types'
 import { startMobileTables } from './mobileTables'
 
 /** Thứ tự các nhóm trong thanh bên ('' = mục đứng riêng ở trên cùng). Nhóm lạ tự xếp ngay trước Quản trị. */
-const GROUP_ORDER = ['', 'Dòng tiền', 'Chi phí & công nợ', 'Phân tích', 'Cửa hàng', 'Kho', 'Quản trị']
+const GROUP_ORDER = ['', 'Dòng tiền', 'Chi phí & công nợ', 'Phân tích', 'Báo cáo cửa hàng', 'Kho', 'Quản trị']
 
 export function Layout({ modules }: { modules: AppModule[] }) {
   const { access, can, signOut, branches } = useAuth()
   const theme = useTheme()
   const [more, setMore] = useState(false)
+  const [changePw, setChangePw] = useState(false)
+  // Thu ngân dùng PIN do Chủ cấp và đặt lại, nên chỉ Chủ tự đổi mật khẩu
+  const ownPassword = !isDemo && access?.profile.role === 'owner'
   useEffect(() => startMobileTables(), [])
   const loc = useLocation()
   useEffect(() => { setMore(false) }, [loc.pathname])
@@ -53,6 +58,7 @@ export function Layout({ modules }: { modules: AppModule[] }) {
         <div className="side-foot">
           <div style={{ fontWeight: 800 }}>{access?.profile.full_name}</div>
           <div className="mem-caption">{access ? ROLE_LABEL[access.profile.role] : ''}</div>
+          {ownPassword && <button className="link-btn" style={{ marginTop: 8 }} onClick={() => setChangePw(true)}>Đổi mật khẩu</button>}
           {!isDemo && (
             <button className="mem-btn mem-btn-sm" style={{ marginTop: 10 }} onClick={() => void signOut()}>
               <IconLogout /> Đăng xuất
@@ -74,9 +80,16 @@ export function Layout({ modules }: { modules: AppModule[] }) {
               </div>
             ))}
             <div className="mem-caption" style={{ marginTop: 10 }}>{access?.profile.full_name} · {access ? ROLE_LABEL[access.profile.role] : ''}</div>
+            {ownPassword && <button className="mem-btn" style={{ marginTop: 8, width: '100%', justifyContent: 'center' }} onClick={() => { setMore(false); setChangePw(true) }}>Đổi mật khẩu</button>}
             {!isDemo && <button className="mem-btn" style={{ marginTop: 8, width: '100%' }} onClick={() => void signOut()}><IconLogout /> Đăng xuất</button>}
           </div>
         </div>
+      )}
+
+      {changePw && (
+        <Modal title="Đổi mật khẩu" onClose={() => setChangePw(false)}>
+          <NewPasswordForm onDone={() => setChangePw(false)} onCancel={() => setChangePw(false)} />
+        </Modal>
       )}
 
       <main className="mem-content">

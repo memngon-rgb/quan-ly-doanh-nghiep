@@ -1,7 +1,7 @@
 import { isDemo, sb } from '../../core/supabase'
 import { DEMO_BRANCHES, DEMO_USER_ID, loadTable, rng, saveTable, uid } from '../../core/demo'
 import { addDays, today } from '../../core/format'
-import { DEDUCTION_CATEGORY, DEDUCTION_LABEL, type Actual, type Category, type Channel, type Deduction, type ForecastItem, type Holiday, type NewTx, type Payment, type Sale, type Tx } from './types'
+import { DEDUCTION_CATEGORY, DEDUCTION_LABEL, type Actual, type Category, type Channel, type ChannelRate, type ShiftClose, type ShiftHistory, type Deduction, type ForecastItem, type Holiday, type NewTx, type Payment, type Sale, type Tx } from './types'
 
 /** Lấy danh sách chi nhánh cần truy vấn: '' = tất cả (RLS tự lọc theo quyền) */
 const branchFilter = <T extends { eq: (c: string, v: string) => T }>(q: T, branchId: string): T =>
@@ -317,7 +317,7 @@ export async function removeForecast(f: Pick<ForecastItem, 'branch_id' | 'catego
   if (error) throw error
 }
 
-/* ======================= Đối soát: số thực nhận cửa hàng khai ======================= */
+/* ======================= Đối soát: doanh thu thực tế cửa hàng khai ======================= */
 export async function listActuals(branchId: string, from: string, to: string): Promise<Actual[]> {
   if (isDemo) return loadTable<Actual>('fin_recon_actuals', () => []).filter((a) => (!branchId || a.branch_id === branchId) && a.date_from >= from && a.date_to <= to)
   const { data, error } = await branchFilter(sb().from('fin_recon_actuals').select('*').gte('date_from', from).lte('date_to', to), branchId)
@@ -342,7 +342,7 @@ export async function saveActual(a: Omit<Actual, 'id'> & { id?: string }): Promi
   if (error) throw error
 }
 
-/** Nhập hàng loạt số thực nhận (ghi đè dòng trùng cửa hàng + nguồn + ngày). */
+/** Nhập hàng loạt doanh thu thực tế (ghi đè dòng trùng cửa hàng + nguồn + ngày). */
 export async function saveActuals(rows: Omit<Actual, 'id'>[]): Promise<number> {
   if (isDemo) {
     const cur = loadTable<Actual>('fin_recon_actuals', () => [])
@@ -467,4 +467,52 @@ export async function backupAll(): Promise<Record<string, unknown[]>> {
   const [pays, chans] = await Promise.all([listPayments('', from, to), listChannels('', from, to)])
   const [acts, deds] = await Promise.all([listActuals('', from, to), listDeductions('', from, to)])
   return { fin_categories: cats, fin_transactions: tx, fin_daily_sales: sales, fin_forecast_items: fc, fin_daily_payments: pays, fin_daily_channels: chans, fin_recon_actuals: acts, fin_recon_deductions: deds }
+}
+
+
+/* ======================= Chốt ca ở cửa hàng ======================= */
+export async function listShiftCloses(branchId: string, from: string, to: string): Promise<ShiftClose[]> {
+  if (isDemo) return loadTable<ShiftClose>('fin_shift_closes', () => []).filter((c) => (!branchId || c.branch_id === branchId) && c.close_date >= from && c.close_date <= to)
+  const { data, error } = await branchFilter(sb().from('fin_shift_closes').select('*').gte('close_date', from).lte('close_date', to), branchId)
+    .order('close_date', { ascending: false }).order('shift')
+  if (error) throw error
+  return data as ShiftClose[]
+}
+
+/** Lưu ca (ghi đè ca cùng cửa hàng, ngày, buổi) rồi đồng bộ sang Thu chi và doanh thu thực tế cả ngày. */
+export async function saveShiftClose(c: Omit<ShiftClose, 'id' | 'checked_at' | 'check_note'>): Promise<void> {
+  if (isDemo) {
+    const rows = loadTable<ShiftClose>('fin_shift_closes', () => [])
+    const old = rows.find((r) => r.branch_id === c.branch_id && r.close_date === c.close_date && r.shift === c.shift)
+    saveTable('fin_shift_closes', old ? rows.map((r) => (r === old ? { ...old, ...c } : r)) : [{ ...c, id: uid(), checked_at: null, check_note: '' }, ...rows])
+    return
+  }
+  const { data, error } = await sb().from('fin_shift_closes')
+    .upsert({ ...c, updated_at: new Date().toISOString() }, { onConflict: 'branch_id,close_date,shift' }).select('id').single()
+  if (error) throw error
+  const { error: e2 } = await sb().rpc('sync_shift_close', { p_id: (data as { id: string }).id })
+  if (e2) throw e2
+}
+
+export async function listShiftHistory(shiftIds: string[]): Promise<ShiftHistory[]> {
+  if (isDemo || !shiftIds.length) return []
+  const { data, error } = await sb().from('fin_shift_close_history').select('id,shift_id,changed_at,changed_by_name,before').in('shift_id', shiftIds).order('changed_at').order('id')
+  if (error) throw error
+  return data as ShiftHistory[]
+}
+
+export async function checkShiftClose(id: string, ok: boolean, note = ''): Promise<void> {
+  if (isDemo) {
+    saveTable('fin_shift_closes', loadTable<ShiftClose>('fin_shift_closes', () => []).map((r) => (r.id === id ? { ...r, checked_at: ok ? new Date().toISOString() : null, check_note: note } : r)))
+    return
+  }
+  const { error } = await sb().rpc('check_shift_close', { p_id: id, p_ok: ok, p_note: note })
+  if (error) throw error
+}
+
+export async function listRates(): Promise<ChannelRate[]> {
+  if (isDemo) return []
+  const { data, error } = await sb().from('fin_channel_rates').select('source,rate,effective_from').order('effective_from', { ascending: false })
+  if (error) throw error
+  return (data as { source: string; rate: number | string; effective_from: string }[]).map((r) => ({ ...r, rate: Number(r.rate) }))
 }

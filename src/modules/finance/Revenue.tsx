@@ -90,7 +90,7 @@ export default function Revenue() {
       <PageHead
         controls={<DateRangePicker value={range} onChange={setRange} />}
         eyebrow="Tài chính"
-        title="Doanh thu"
+        title="Báo cáo doanh thu"
         sub="Doanh thu bán hàng theo ngày từ POS. Tải báo cáo iPOS A02 (theo cửa hàng) và B03 (theo nguồn đơn)."
         right={
           <>

@@ -111,7 +111,7 @@ export interface ForecastItem {
   value: number
 }
 
-/** Số thực nhận do cửa hàng khai (kèm ảnh app), giải trình và truy thu */
+/** Doanh thu thực tế do cửa hàng khai (kèm ảnh app), giải trình và truy thu */
 export interface Actual {
   id: string
   branch_id: string
@@ -160,3 +160,39 @@ export interface Holiday {
 
 /** Tên danh mục kèm mã, ví dụ "CH05 · Ship hàng cho khách" */
 export const catLabel = (c: Pick<Category, 'name' | 'code'>) => (c.code ? `${c.code} · ${c.name}` : c.name)
+
+/** Một dòng phương thức trong ca: pos = số trên phiếu chốt ca, app = số gõ (két, app...), actual = thực tế của riêng ca này */
+export interface ShiftLine { src: string; pos: number; app: number | null; actual: number | null; reason: string }
+export interface CashItem { amount: number; note: string }
+export interface CancelItem { bad_no: string; bad_amount: number; good_no: string; good_amount: number; reason: string }
+export interface ShiftPhoto { label: string; path: string }
+/** Số doanh thu trên một phiếu chốt ca iPOS. Net = gross - discount - commission; VAT nằm sẵn trong giá. */
+export interface SlipSales { gross: number; discount: number; commission: number; vat: number; bills: number }
+export interface ShiftSales { counter?: SlipSales; app?: SlipSales }
+/** Bản cũ của một ca trước mỗi lần sửa. Bảng fin_shift_close_history. */
+export interface ShiftHistory {
+  id: number
+  shift_id: string
+  changed_at: string
+  changed_by_name: string
+  before: ShiftClose
+}
+/** Ca chốt ở cửa hàng (thay sổ bàn giao ca). Bảng fin_shift_closes. */
+export interface ShiftClose {
+  id: string
+  branch_id: string
+  close_date: string
+  shift: 'morning' | 'evening'
+  lines: ShiftLine[]
+  sales: ShiftSales
+  cash_count: number
+  open_float: number
+  expenses: CashItem[]
+  other_income: CashItem[]
+  cancels: CancelItem[]
+  note: string
+  photos: ShiftPhoto[]
+  checked_at: string | null
+  check_note: string
+}
+export interface ChannelRate { source: string; rate: number; effective_from: string }

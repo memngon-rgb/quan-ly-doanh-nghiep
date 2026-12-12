@@ -2,20 +2,22 @@ import { useState, type FormEvent } from 'react'
 import { useAuth } from '../../core/auth'
 import { Empty, ErrorBox, Loading, Modal, PageHead, errText, useAsync, useToast } from '../../core/ui'
 import { isDemo } from '../../core/supabase'
-import { listUsers, saveBranch, updateUser, type UserRow } from '../../core/api'
+import { PIN_RE, createLoginUser, listUsers, randomPin, resetPin, saveBranch, updateUser, type UserRow } from '../../core/api'
 import { ROLE_LABEL, type Role } from '../../core/types'
 
 const STORE_PERMS = [
   { code: 'store.shift', label: 'Báo cáo ca' },
+  { code: 'store.close', label: 'Sổ thu ngân (chốt ca)' },
+  { code: 'store.check', label: 'Kiểm ca đã chốt (MOD, SM)' },
   { code: 'store.review', label: 'Đánh giá food app' },
-  { code: 'store.revenue', label: 'Số thực nhận' },
+  { code: 'store.revenue', label: 'Đối soát cửa hàng' },
   { code: 'store.utility', label: 'Điện nước' },
   { code: 'store.overview', label: 'Tổng quan cửa hàng (vấn đề đang mở)' },
   { code: 'store.view', label: 'Chỉ xem mọi mục (không nhập, không sửa)' },
 ]
 const FINANCE_PERMS = [
   { code: 'finance.edit', label: 'Sửa thu chi' },
-  { code: 'finance.delete', label: 'Xóa thu chi, số thực nhận' },
+  { code: 'finance.delete', label: 'Xóa thu chi, đối soát cửa hàng' },
 ]
 const PAYABLE_PERMS = [
   { code: 'payable.view', label: 'Xem công nợ' },
@@ -32,6 +34,7 @@ export default function Users() {
   const toast = useToast()
   const users = useAsync(listUsers, [])
   const [edit, setEdit] = useState<UserRow | null>(null)
+  const [adding, setAdding] = useState(false)
   const [bname, setBname] = useState('')
   const [bbusy, setBbusy] = useState(false)
   const [berr, setBerr] = useState('')
@@ -86,8 +89,11 @@ export default function Users() {
       </div>
 
       <div className="mem-card stack">
-        <div className="section-title">Người dùng</div>
-        {!isDemo && <div className="alert warn"><div><span className="t">Cách tạo tài khoản mới:</span> vào Supabase → Authentication → Users → Add user (nhập email và mật khẩu). Tài khoản vừa tạo sẽ hiện ở đây, hãy gán vai trò và chi nhánh cho họ.</div></div>}
+        <div className="spread">
+          <div className="section-title">Người dùng</div>
+          <button className="mem-btn mem-btn-primary" onClick={() => setAdding(true)}>Thêm người dùng</button>
+        </div>
+        {!isDemo && <div className="mem-caption">Thêm người dùng bằng email và PIN 6 số. Cần triển khai hàm admin-users trên Supabase một lần (xem hướng dẫn trong supabase/functions/admin-users).</div>}
         {users.loading ? <Loading /> : users.error ? <ErrorBox error={users.error} retry={users.reload} /> : !users.data?.length ? <Empty title="Chưa có người dùng" /> : (
           <div className="table-wrap">
             <table className="tbl">
@@ -107,6 +113,7 @@ export default function Users() {
           </div>
         )}
       </div>
+      {adding && <AddUser onClose={() => setAdding(false)} onSaved={() => { setAdding(false); users.reload() }} />}
       {edit && <UserForm user={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); users.reload() }} />}
     </div>
   )
@@ -185,11 +192,121 @@ function UserForm({ user, onClose, onSaved }: { user: UserRow; onClose: () => vo
             </div>
             <span className="mem-caption">Kế toán mặc định có đủ, Quản lý mặc định chỉ xem. Chủ luôn có đủ.</span></div>
         )}
+        {!self && <ResetPin userId={user.id} />}
         <label className="row" style={{ cursor: self ? 'not-allowed' : 'pointer' }}><input type="checkbox" checked={active} disabled={self} onChange={(e) => setActive(e.target.checked)} /> Cho phép đăng nhập</label>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="mem-btn" onClick={onClose}>Hủy</button>
           <button className="mem-btn mem-btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Đang lưu...' : 'Lưu'}</button>
         </div>
+      </div>
+    </Modal>
+  )
+}
+
+const CASHIER_PERMS = ['store.close', 'store.review']
+
+/** Hiện PIN vừa đặt đúng một lần để chị đưa cho thu ngân. */
+function PinShow({ pin }: { pin: string }) {
+  return <div className="alert ok"><div><span className="t">PIN: <b style={{ letterSpacing: 4, fontSize: 18 }}>{pin}</b></span> Chỉ hiện một lần, hãy ghi đưa cho người dùng rồi đóng cửa sổ này.</div></div>
+}
+
+function PinField({ pin, setPin }: { pin: string; setPin: (p: string) => void }) {
+  return (
+    <div className="field"><label htmlFor="pin6">PIN 6 số</label>
+      <div className="row">
+        <input id="pin6" className="input" inputMode="numeric" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6 chữ số" style={{ flex: 1 }} />
+        <button type="button" className="mem-btn" onClick={() => setPin(randomPin())}>Tạo ngẫu nhiên</button>
+      </div>
+      <span className="mem-caption">Không dùng dãy dễ đoán như 123456 hay 111111.</span></div>
+  )
+}
+
+function ResetPin({ userId }: { userId: string }) {
+  const toast = useToast()
+  const [pin, setPin] = useState('')
+  const [shown, setShown] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function go() {
+    if (!PIN_RE.test(pin)) return toast('PIN phải đúng 6 chữ số.', true)
+    if (!confirm('Đặt lại PIN? PIN cũ sẽ không dùng được nữa.')) return
+    setBusy(true)
+    try { await resetPin(userId, pin); setShown(pin); setPin(''); toast('Đã đặt lại PIN') } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
+  }
+  return (
+    <div className="field"><span className="lbl">Đặt lại PIN</span>
+      <PinField pin={pin} setPin={setPin} />
+      <div className="row"><button type="button" className="mem-btn" disabled={busy || !pin} onClick={() => void go()}>{busy ? 'Đang đặt...' : 'Đặt lại PIN'}</button></div>
+      {shown && <PinShow pin={shown} />}
+    </div>
+  )
+}
+
+function AddUser({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const { branches } = useAuth()
+  const toast = useToast()
+  const stores = branches.filter((b) => b.name.trim().toUpperCase() !== 'CÔNG TY')
+  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [pin, setPin] = useState('')
+  const [role, setRole] = useState<Role>('staff')
+  const [bids, setBids] = useState<string[]>([])
+  const [perms, setPerms] = useState<string[]>(CASHIER_PERMS)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState('')
+
+  async function save() {
+    if (!email.trim()) return toast('Gõ email đăng nhập.', true)
+    if (!PIN_RE.test(pin)) return toast('PIN phải đúng 6 chữ số.', true)
+    if (bids.length === 0) return toast('Chọn ít nhất một chi nhánh.', true)
+    setBusy(true)
+    try {
+      const id = await createLoginUser(email.trim(), name.trim(), pin)
+      await updateUser(id, { full_name: name.trim(), role, is_active: true }, bids, perms)
+      setDone(pin); toast('Đã tạo tài khoản')
+    } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
+  }
+
+  return (
+    <Modal title="Thêm người dùng" onClose={done ? onSaved : onClose}>
+      <div className="stack">
+        {done ? (
+          <>
+            <PinShow pin={done} />
+            <div className="row" style={{ justifyContent: 'flex-end' }}><button className="mem-btn mem-btn-primary" onClick={onSaved}>Xong</button></div>
+          </>
+        ) : (
+          <>
+            <div className="field"><label htmlFor="ae">Email đăng nhập</label><input id="ae" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+            <div className="field"><label htmlFor="an">Tên hiển thị</label><input id="an" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ví dụ: Thu ngân Cửu Long" /></div>
+            <PinField pin={pin} setPin={setPin} />
+            <div className="field"><span className="lbl">Mẫu nhanh</span>
+              <div className="chip-row">
+                <button type="button" className="chip" onClick={() => { setRole('staff'); setPerms(CASHIER_PERMS) }}>Thu ngân cửa hàng (Sổ thu ngân, Đánh giá food app)</button>
+              </div>
+            </div>
+            <div className="field"><label htmlFor="ar">Vai trò</label>
+              <select id="ar" className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+                {(Object.keys(ROLE_LABEL) as Role[]).filter((r) => r !== 'owner').map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></div>
+            <div className="field"><span className="lbl">Chi nhánh</span>
+              <div className="chip-row">
+                {stores.map((b) => {
+                  const on = bids.includes(b.id)
+                  return <button key={b.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setBids(on ? bids.filter((x) => x !== b.id) : [...bids, b.id])}>{b.name}</button>
+                })}
+              </div></div>
+            <div className="field"><span className="lbl">Quyền mục Báo cáo cửa hàng</span>
+              <div className="chip-row">
+                {STORE_PERMS.map((p) => {
+                  const on = perms.includes(p.code)
+                  return <button key={p.code} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setPerms(on ? perms.filter((x) => x !== p.code) : [...perms, p.code])}>{p.label}</button>
+                })}
+              </div></div>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="mem-btn" onClick={onClose}>Hủy</button>
+              <button className="mem-btn mem-btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Đang tạo...' : 'Tạo tài khoản'}</button>
+            </div>
+          </>
+        )}
       </div>
     </Modal>
   )

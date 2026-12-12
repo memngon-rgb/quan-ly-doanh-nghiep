@@ -5,13 +5,12 @@ import { exportXlsx } from '../../core/excel'
 import { addDays, money, num, today, vnDate } from '../../core/format'
 import { IconDownload } from '../../core/icons'
 import { Empty, ErrorBox, Loading, Modal, MoneyInput, PageHead, errText, useAsync, useToast } from '../../core/ui'
-import { ActualsPanel } from './Actuals'
 import { deleteDeduction, deleteHoliday, listActuals, listDeductions, listHolidays, listPayments, listTx, saveDeduction, saveHoliday } from './api'
-import { ENTRY_SRC, SRC_LABEL, buildRecon, tolerance, type Src } from './reconLogic'
+import { ENTRY_SRC, SRC_LABEL, buildRecon, tolerance, type BranchView, type CashBatch, type CompanyRow, type Src } from './reconLogic'
 import { DEDUCTION_LABEL, type Deduction, type DeductionKind } from './types'
 
-type Tab = 'overview' | 'actuals' | 'deductions' | 'holidays'
-const TABS: [Tab, string][] = [['overview', 'Tổng quan'], ['actuals', 'Cửa hàng khai'], ['deductions', 'Khoản bị trừ'], ['holidays', 'Ngày nghỉ lễ']]
+type Tab = 'overview' | 'deductions' | 'holidays'
+const TABS: [Tab, string][] = [['overview', 'Tổng quan'], ['deductions', 'Khoản bị trừ'], ['holidays', 'Ngày nghỉ lễ']]
 
 /** Đối soát: POS (phải về) → cửa hàng khai (thực nhận) → sao kê (về tài khoản công ty) → khoản bị trừ. */
 export default function Reconcile() {
@@ -46,7 +45,7 @@ export default function Reconcile() {
         controls={<DateRangePicker value={range} onChange={setRange} />}
         eyebrow="Tài chính"
         title="Đối soát"
-        sub="Tiền phải về theo POS, so với số cửa hàng khai trên app và số thực nhận trên sao kê ngân hàng."
+        sub="Tiền phải về theo POS, so với số cửa hàng khai trên app và tiền về trên sao kê ngân hàng."
         right={<button className="mem-btn" onClick={() => void exportFile()} disabled={recon.views.length === 0}><IconDownload /> Xuất Excel</button>}
       />
       <div className="mem-card stack">
@@ -59,8 +58,6 @@ export default function Reconcile() {
 
         {loading ? <Loading /> : error ? <ErrorBox error={error} retry={reloadAll} /> : tab === 'overview' ? (
           <Overview recon={recon} range={range} />
-        ) : tab === 'actuals' ? (
-          <ActualsPanel range={range} branchId="" />
         ) : tab === 'deductions' ? (
           <Deductions range={range} recon={recon} deds={deds.data ?? []} onChanged={() => { deds.reload(); tx.reload() }} />
         ) : (
@@ -72,6 +69,55 @@ export default function Reconcile() {
 }
 
 type Recon = ReturnType<typeof buildRecon>
+
+function StoreTag({ v }: { v: BranchView }) {
+  const over = v.rows.reduce((a, r) => a + Math.max(0, -(r.diff ?? 0)), 0)
+  return (
+    <span>
+      {v.shortfall > 0 && <span className="mem-tag mem-tag-danger">Thiếu {num(v.shortfall)}</span>}{' '}
+      {over > 0 && <span className="mem-tag mem-tag-warning">{v.shortfall > 0 ? `Dư ${num(over)}` : v.rows.some((r) => (r.diff ?? 0) > 0) ? 'Lệch phương thức, tổng đủ' : `Dư ${num(over)}`}</span>}{' '}
+      {v.waiting > 0 ? <span className="mem-tag mem-tag-warning">Chờ cửa hàng nhập</span>
+        : v.shortfall === 0 && over === 0 && <span className="mem-tag mem-tag-success">Khớp</span>}
+    </span>
+  )
+}
+
+function BankResult({ c, cash }: { c: CompanyRow; cash: CashBatch[] }) {
+  if (c.src === 'other') return null
+  if (c.src === 'cash') {
+    if (cash.length === 0) return <span className="mem-caption">Chọn khoảng ngày trọn một đợt nộp</span>
+    return (
+      <>{cash.map((b) => (
+        <div key={b.due}>
+          <span className="mem-caption">Nộp {vnDate(b.due).slice(0, 5)}: </span>
+          {b.status === 'match' ? <span className="mem-tag mem-tag-success">Khớp</span>
+            : b.status === 'short' ? <span className="mem-tag mem-tag-danger">Không khớp · thiếu {num(b.declared - b.bank)}</span>
+            : b.status === 'over' ? <span className="mem-tag mem-tag-warning">Không khớp · dư {num(b.bank - b.declared)}</span>
+            : b.status === 'waiting' ? <span className="mem-tag mem-tag-warning">Chờ cửa hàng nhập</span>
+            : <span className="mem-tag mem-tag-neutral">Chưa đến hạn hoặc đến hạn hôm nay</span>}
+        </div>
+      ))}</>
+    )
+  }
+  if (c.pending > 0) {
+    return c.late
+      ? <span className="mem-tag mem-tag-danger">Trễ {money(c.pending)} · dự kiến {vnDate(c.expected!)}</span>
+      : <span className="mem-tag mem-tag-warning">Đang chờ {money(c.pending)} · dự kiến {vnDate(c.expected!)}</span>
+  }
+  if (c.branchesEntered < c.branchesNeeded) return <span className="mem-caption">Chờ cửa hàng nhập</span>
+  if (c.bank === 0) return <span className="mem-caption">Chưa có sao kê</span>
+  if (c.src === 'transfer') {
+    const d = c.entered - c.bank
+    if (d > 0) return <span className="mem-tag mem-tag-danger">Không khớp · thiếu {num(d)}</span>
+    if (d === 0) return <span className="mem-tag mem-tag-success">Khớp</span>
+    return <span className="mem-tag mem-tag-neutral">Sao kê hơn {num(-d)}, gồm cả B2B</span>
+  }
+  if (c.deducted === null) return null
+  const u = c.unclassified
+  return Math.abs(u) <= tolerance(c.entered)
+    ? <span className="mem-tag mem-tag-success">Khớp{u !== 0 ? ` · chênh ${num(Math.abs(u))}` : ''}</span>
+    : <span className="mem-tag mem-tag-danger">Không khớp · sao kê {u > 0 ? 'thiếu' : 'nhiều hơn'} {num(Math.abs(u))}</span>
+}
 
 function Overview({ recon, range }: { recon: Recon; range: { from: string; to: string } }) {
   if (recon.views.length === 0) {
@@ -94,9 +140,7 @@ function Overview({ recon, range }: { recon: Recon; range: { from: string; to: s
           <div key={v.id} className="mem-card stack" style={{ boxShadow: 'none' }}>
             <div className="spread">
               <b>{v.name}</b>
-              {v.shortfall > 0 ? <span className="mem-tag mem-tag-danger">Thiếu {num(v.shortfall)}</span>
-                : v.waiting > 0 ? <span className="mem-tag mem-tag-warning">Chờ cửa hàng nhập</span>
-                : <span className="mem-tag mem-tag-success">Khớp</span>}
+              <StoreTag v={v} />
             </div>
             <div className="table-wrap">
               <table className="tbl">
@@ -109,9 +153,10 @@ function Overview({ recon, range }: { recon: Recon; range: { from: string; to: s
                       <td className="num">{r.entered === null ? <span className="mem-caption">—</span> : money(r.entered)}</td>
                       <td>
                         {r.entered === null || r.diff === null ? <span className="mem-tag mem-tag-warning">Chờ cửa hàng nhập</span>
-                          : r.diff > tolerance(r.pos) ? <span className="mem-tag mem-tag-danger">Thiếu {num(r.diff)}</span>
-                          : r.diff < -tolerance(r.pos) ? <span className="mem-tag mem-tag-neutral">Dư {num(-r.diff)}</span>
+                          : r.diff > 0 ? <span className="mem-tag mem-tag-danger">Thiếu {num(r.diff)}</span>
+                          : r.diff < 0 ? <span className="mem-tag mem-tag-warning">Dư {num(-r.diff)}</span>
                           : <span className="mem-tag mem-tag-success">Khớp</span>}
+                        {r.entered !== null && r.missing > 0 && <div className="mem-caption">Chưa khai {r.missing} ngày</div>}
                         {r.bank !== null && r.bank > 0 && <div className="mem-caption">Sao kê: {money(r.bank)}</div>}
                       </td>
                     </tr>
@@ -126,23 +171,18 @@ function Overview({ recon, range }: { recon: Recon; range: { from: string; to: s
       <div className="section-title">Toàn công ty: cộng các cửa hàng so với sao kê</div>
       <div className="table-wrap">
         <table className="tbl">
-          <thead><tr><th>Nguồn</th><th className="num">Phải về (POS)</th><th className="num">Cửa hàng khai</th><th className="num">Sao kê nhận</th><th className="num">Bị trừ</th><th>Tình trạng</th></tr></thead>
+          <thead><tr><th>Nguồn</th><th className="num">Phải về (POS)</th><th className="num">Cửa hàng khai</th><th className="num">Sao kê nhận</th><th className="num">Bị trừ</th><th>Cửa hàng khai so sao kê</th></tr></thead>
           <tbody>
             {recon.company.map((c) => (
               <tr key={c.src}>
-                <td><b>{SRC_LABEL[c.src]}</b>{c.src !== 'other' && c.branchesNeeded > 0 && <div className="mem-caption">{c.branchesEntered}/{c.branchesNeeded} cửa hàng đã khai</div>}{c.src === 'transfer' && <div className="mem-caption">Sao kê gồm cả B2B và khách lẻ</div>}</td>
+                <td><b>{SRC_LABEL[c.src]}</b>{c.src !== 'other' && c.branchesNeeded > 0 && <div className="mem-caption">{c.branchesEntered}/{c.branchesNeeded} cửa hàng khai đủ ngày</div>}{c.src === 'transfer' && <div className="mem-caption">Sao kê gồm cả B2B và khách lẻ</div>}</td>
                 <td className="num">{money(c.pos)}</td>
-                <td className="num">{c.src === 'other' ? '—' : c.branchesEntered ? money(c.entered) : <span className="mem-caption">Chờ nhập</span>}</td>
+                <td className="num">{c.src === 'other' ? '—' : c.entered ? money(c.entered) : <span className="mem-caption">Chờ nhập</span>}</td>
                 <td className="num">{money(c.bank)}</td>
                 <td className="num">{c.deducted === null ? <span className="mem-caption">—</span> : money(c.deducted)}</td>
                 <td>
-                  {c.pending > 0 && (c.late
-                    ? <span className="mem-tag mem-tag-danger">Trễ {money(c.pending)} · dự kiến {vnDate(c.expected!)}</span>
-                    : <span className="mem-tag mem-tag-warning">Đang chờ {money(c.pending)} · dự kiến {vnDate(c.expected!)}</span>)}
-                  {c.pending === 0 && c.deducted !== null && c.unclassified > tolerance(c.entered) && <span className="mem-tag mem-tag-warning">Chưa phân loại {money(c.unclassified)}</span>}
-                  {c.pending === 0 && c.deducted !== null && c.unclassified <= tolerance(c.entered) && <span className="mem-tag mem-tag-success">Đã giải thích</span>}
+                  <BankResult c={c} cash={recon.cash} />
                   {c.carry > 0 && <div className="mem-caption">Có {money(c.carry)} doanh thu đầu kỳ về theo kỳ gộp từ trước {vnDate(range.from)}, chưa tính vào cột Sao kê. Chọn khoản ngày bắt đầu sớm hơn để so đủ.</div>}
-                  {c.pending === 0 && c.deducted === null && c.src !== 'other' && <span className="mem-caption">{c.branchesEntered < c.branchesNeeded ? 'Chờ cửa hàng nhập' : 'Chưa có sao kê'}</span>}
                 </td>
               </tr>
             ))}
@@ -151,7 +191,7 @@ function Overview({ recon, range }: { recon: Recon; range: { from: string; to: s
       </div>
       <div className="mem-caption">
         Bị trừ = số cửa hàng khai − số sao kê nhận (chỉ tính khi mọi cửa hàng đã khai). MoMo và Be Food đối soát theo kỳ ghi trong nội dung chuyển khoản; Grab theo ngày tiền về trừ 1 ngày;
-        ShopeeFood và Xanh SM theo ngày chuyển (so dồn tích); tiền mặt nộp gộp cho cả công ty. Dòng “Khác” gồm B2B và chuyển khoản lẻ nên không có số phải về tương ứng.
+        ShopeeFood và Xanh SM theo ngày chuyển (so dồn tích); tiền mặt nộp gộp cho cả công ty, so theo từng đợt thứ 2 và thứ 6 (khoản nộp phải ghi “nộp tiền mặt” hoặc “nộp doanh thu” mới được nhận ra). App và MoMo chênh trong 1% hoặc 50.000đ sau khoản bị trừ vẫn tính là khớp. Dòng “Khác” gồm B2B và chuyển khoản lẻ nên không có số phải về tương ứng.
       </div>
 
       {(recon.unknown.length > 0 || recon.unassigned.length > 0) && (

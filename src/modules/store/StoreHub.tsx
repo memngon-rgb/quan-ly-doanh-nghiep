@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../../core/auth'
 import { DateRangePicker, useDateRange, type Range } from '../../core/DateRange'
 import { BranchSelect } from '../../core/BranchSelect'
 import { Empty, PageHead } from '../../core/ui'
-import { ActualsPanel } from '../finance/Actuals'
 import AppReviews from './AppReviews'
 import ShiftReports from './ShiftReports'
+import { ActualsPanel } from '../finance/Actuals'
+import ShiftCloseForm from './ShiftClose'
 import Utilities from './Utilities'
 
 function Revenue({ range, setRange }: { range: Range; setRange: (r: Range) => void }) {
@@ -14,17 +15,35 @@ function Revenue({ range, setRange }: { range: Range; setRange: (r: Range) => vo
   return <ActualsPanel range={range} branchId={branchId} onRange={setRange} />
 }
 
-const TABS: { key: string; label: string; perm: string; el: (range: Range, setRange: (r: Range) => void) => ReactNode }[] = [
-  { key: 'shift', label: 'Báo cáo ca', perm: 'store.shift', el: (r) => <ShiftReports range={r} /> },
-  { key: 'review', label: 'Đánh giá food app', perm: 'store.review', el: (r) => <AppReviews range={r} /> },
-  { key: 'revenue', label: 'Số thực nhận', perm: 'store.revenue', el: (r, set) => <Revenue range={r} setRange={set} /> },
-  { key: 'utility', label: 'Điện nước', perm: 'store.utility', el: () => <Utilities /> },
+type Tab = { key: string; label: string; perm: string; el: (range: Range, setRange: (r: Range) => void) => ReactNode }
+
+/** Các mục của nhóm "Báo cáo cửa hàng" trên menu; mỗi mục có một hay vài tab, tab nào chỉ hiện khi có quyền. */
+export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
+  {
+    key: 'sales', title: 'Doanh thu & Thu chi',
+    tabs: [
+      { key: 'close', label: 'Sổ thu ngân', perm: 'store.close', el: () => <ShiftCloseForm /> },
+      { key: 'revenue', label: 'Đối soát cửa hàng', perm: 'store.revenue', el: (r, set) => <Revenue range={r} setRange={set} /> },
+    ],
+  },
+  {
+    key: 'reviews', title: 'Đánh giá cửa hàng',
+    tabs: [
+      { key: 'review', label: 'Đánh giá food app', perm: 'store.review', el: (r) => <AppReviews range={r} /> },
+      { key: 'shift', label: 'Báo cáo ca', perm: 'store.shift', el: (r) => <ShiftReports range={r} /> },
+    ],
+  },
+  {
+    key: 'utilities', title: 'Điện nước',
+    tabs: [{ key: 'utility', label: 'Điện nước', perm: 'store.utility', el: () => <Utilities /> }],
+  },
 ]
 
-/** Báo cáo cửa hàng: mỗi tab một quyền riêng, người nào chỉ thấy tab được cấp. */
-export default function StoreHub() {
+/** Một mục báo cáo cửa hàng (Doanh thu & Thu chi, Đánh giá, Điện nước). */
+export default function StoreSection({ section }: { section: string }) {
   const { can } = useAuth()
-  const tabs = TABS.filter((t) => can(`${t.perm}|store.view`))
+  const s = SECTIONS.find((x) => x.key === section)!
+  const tabs = s.tabs.filter((t) => can(`${t.perm}|store.view`))
   const loc = useLocation()
   const [key, setKey] = useState((loc.state as { tab?: string } | null)?.tab ?? '')
   const cur = tabs.find((t) => t.key === key) ?? tabs[0]
@@ -32,15 +51,33 @@ export default function StoreHub() {
   const withRange = cur?.key === 'shift' || cur?.key === 'review'
   return (
     <div className="stack">
-      <PageHead title="Báo cáo cửa hàng" sub="Báo cáo ca, đánh giá food app, số thực nhận và điện nước, thay cho tin nhắn Zalo và Google Sheet." controls={<>{withRange && <DateRangePicker value={range} onChange={setRange} />}<BranchSelect /></>} />
-      {!cur ? <Empty title="Bạn chưa được cấp mục nào" hint="Nhờ chủ cấp quyền ở Quản trị → Người dùng." /> : (
+      <PageHead title={s.title} controls={<>{withRange && <DateRangePicker value={range} onChange={setRange} />}<BranchSelect /></>} />
+      {!cur ? <Empty title="Bạn chưa được cấp mục này" hint="Nhờ chủ cấp quyền ở Quản trị → Người dùng." /> : (
         <>
-          <div className="seg" role="tablist" aria-label="Mục báo cáo" style={{ flexWrap: 'wrap' }}>
-            {tabs.map((t) => <button key={t.key} role="tab" aria-selected={t.key === cur.key} className={t.key === cur.key ? 'on' : ''} onClick={() => setKey(t.key)}>{t.label}</button>)}
-          </div>
+          {tabs.length > 1 && (
+            <div className="seg" role="tablist" aria-label="Mục báo cáo" style={{ flexWrap: 'wrap' }}>
+              {tabs.map((t) => <button key={t.key} role="tab" aria-selected={t.key === cur.key} className={t.key === cur.key ? 'on' : ''} onClick={() => setKey(t.key)}>{t.label}</button>)}
+            </div>
+          )}
           {cur.el(range, setRange)}
         </>
       )}
+    </div>
+  )
+}
+
+/** Địa chỉ cũ /store: chuyển sang mục đầu tiên người này được dùng. */
+export function StoreIndex() {
+  const { can } = useAuth()
+  const first = SECTIONS.find((s) => s.tabs.some((t) => can(`${t.perm}|store.view`)))
+  return first ? <Navigate to={`/store/${first.key}`} replace /> : <Empty title="Bạn chưa được cấp mục nào" hint="Nhờ chủ cấp quyền ở Quản trị → Người dùng." />
+}
+
+export function StockCheck() {
+  return (
+    <div className="stack">
+      <PageHead title="Kiểm hàng" />
+      <Empty title="Mục này chưa làm" hint="Gửi mẫu phiếu kiểm hàng đang dùng để dựng form." />
     </div>
   )
 }

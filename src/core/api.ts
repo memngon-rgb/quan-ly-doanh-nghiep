@@ -104,3 +104,36 @@ export async function updateUser(
     if (r5.error) throw r5.error
   }
 }
+
+
+/* ======================= Tạo người dùng và đặt lại PIN (hàm trên Supabase, chỉ Chủ gọi được) ======================= */
+async function callAdminUsers(body: Record<string, unknown>): Promise<{ id?: string }> {
+  const { data, error } = await sb().functions.invoke('admin-users', { body })
+  if (error) {
+    // Hàm trả lỗi 4xx kèm nội dung tiếng Việt trong body
+    const ctx = (error as { context?: Response }).context
+    if (ctx && typeof ctx.json === 'function') {
+      try { const j = await ctx.json(); if (j?.error) throw new Error(j.error) } catch (e) { if (e instanceof Error && e.message) throw e }
+    }
+    throw error
+  }
+  return (data ?? {}) as { id?: string }
+}
+export const PIN_RE = /^\d{6}$/
+export function randomPin(): string {
+  for (;;) {
+    const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000
+    const p = String(n).padStart(6, '0')
+    if (!/^(\d)\1{5}$/.test(p) && !'0123456789012345'.includes(p) && !'9876543210987654'.includes(p)) return p
+  }
+}
+export async function createLoginUser(email: string, fullName: string, pin: string): Promise<string> {
+  if (isDemo) return DEMO_USER_ID
+  const r = await callAdminUsers({ action: 'create', email, full_name: fullName, pin })
+  if (!r.id) throw new Error('Không tạo được tài khoản.')
+  return r.id
+}
+export async function resetPin(userId: string, pin: string): Promise<void> {
+  if (isDemo) return
+  await callAdminUsers({ action: 'reset_pin', user_id: userId, pin })
+}
