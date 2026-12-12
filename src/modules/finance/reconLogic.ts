@@ -68,6 +68,7 @@ export function parseBank(tx: Tx, branches: Branch[]): BankRow {
     if (m) return { tx, src: 'be', branchId: null, from: d8(m[1]), to: d8(m[2] ?? m[1]), basis: 'period' }
     return { tx, src: 'be', branchId: null, from: day, to: day, basis: 'payout' }
   }
+  // TODO(handoff): Đối soát Xanh SM theo ngày "MC ddmmyy" trong sao kê — đang lấy đúng ngày MC, trong khi đối soát tay T11 cho thấy ngày bán = ngày MC trừ 1 — xác nhận lại với sao kê rồi dùng addDays(d, -1) như nhánh Grab
   if (n.includes('gsm') || n.includes('tien rut vi')) {
     const m = n.match(/mc (\d{2})(\d{2})(\d{2})/)
     const d = m ? iso(`20${m[3]}`, m[2], m[1]) : day

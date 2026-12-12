@@ -22,6 +22,7 @@
  *   discount của kênh = Giảm giá + Chiết khấu (giống B03)
  *   Không đọc, không ghi "Tên khách" và "Số điện thoại".
  */
+// TODO(handoff): Đưa doanh thu D5 lên web mỗi sáng — chưa chạy trên server Apps Script (tính đến 12/12/2026) — dán file vào project D5 Collector, đặt SB_WEB_KEY và SB_WEB_BAT, thêm dòng memWEB_tuDong() vào memOS2_runV04, chạy memWEB_thu2Luot để kiểm không trùng
 
 var MEMWEB = {
   URL: 'https://cvzbpqhncnygmdndliks.supabase.co',

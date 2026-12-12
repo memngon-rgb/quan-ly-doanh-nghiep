@@ -1,0 +1,54 @@
+# Trạng thái dự án (12/12/2026)
+
+Commit mới nhất `e29f523`, chưa push. Chưa commit: 6 dòng comment TODO(handoff) và file này.
+
+## Đang làm dở
+- `src/modules/finance/reconLogic.ts:71` — ngày bán của tiền Xanh SM. Tiếp: kiểm với sao kê (cần xác nhận), rồi lùi 1 ngày như nhánh Grab.
+- `src/modules/payables/inventory.ts:20` — đọc file công nợ Inventory. Tiếp: nhập một file thật ở tab "Còn nợ", so tổng nợ, gắn người nhận còn thiếu.
+- `apps-script/MEM_WEB_SYNC.gs:25` — đưa doanh thu D5 lên web. Tiếp: dán vào Apps Script, đặt Script Properties, chạy thử 2 lượt.
+- `src/modules/debts/logic.ts:3` — Tổng nợ. Tiếp: chốt khoản chi hộ chưa hoàn, rồi lập lịch trả theo dòng tiền.
+- `src/modules/store/StoreHub.tsx:76` — Kiểm hàng mới có khung trống. Tiếp: xin mẫu phiếu, dựng form và migration.
+- `src/modules/finance/PnL.tsx:13` — P&L theo khung mới. Tiếp: chờ đủ chi phí và đối soát xong.
+
+## Đã xong và chạy được
+Kiểm chứng chung: `tsc --noEmit` không lỗi (12/12). Việc này chỉ chứng minh biên dịch được; chạy thực tế từng mục dưới đây (cần xác nhận).
+- Sổ thu chi, danh mục có mã, tự phân loại: `4184bca`, `911bd84`
+- Công nợ NCC, Chi phí vận hành, tự đóng và tạo lệnh từ sao kê: `0db7de5`, `be3cdad`, `aecb9d1`
+- Phải thu khách: `3a5ed7d` (migration 0018–0021 đã chạy chưa: cần xác nhận)
+- Giao diện điện thoại, tên và logo: `be3cdad`, `579708d`
+- Gộp trong `e29f523`, commit không mô tả (cần xác nhận từng mục):
+  - Tạm ứng `src/modules/advances/`, Tổng nợ `src/modules/debts/`
+  - Chốt ca `src/modules/store/ShiftClose.tsx`, theo người nhận `src/modules/finance/Counterparties.tsx`
+  - Đặt lại PIN `supabase/functions/admin-users/` (đã deploy chưa: cần xác nhận)
+
+## Việc tiếp theo, theo thứ tự phụ thuộc
+1. Xác nhận migration 0016–0034 đã chạy đến đâu (`supabase/migrations/`), rồi deploy `admin-users`.
+2. Chạy thử trên app các mục gộp trong `e29f523`.
+3. Chạy D5 sync (cần khoá do chủ tự dán).
+4. Sửa ngày Xanh SM, thử file Inventory thật.
+5. Đối soát đủ doanh thu và chi phí, gồm khoản chi hộ.
+6. Lập kế hoạch trả nợ.
+7. Dựng Kho/kiểm hàng (cần cho giá vốn).
+8. Dựng lại P&L (phụ thuộc bước 5 và 7).
+
+## Quyết định kỹ thuật đã chốt
+- Repo public: không đưa khoá, dữ liệu thật; file thật để ở `mau-bao-cao/` (git bỏ qua).
+- Commit bằng email noreply; hỏi trước khi push.
+- Migration chỉ thêm, chạy lại an toàn; chủ tự chạy trong SQL Editor (không giao mật khẩu DB).
+- Không thao tác duyệt hay tạo lệnh trên ngân hàng: tiền do chủ tự duyệt.
+- Chỉ đóng lệnh khi khớp đúng đợt: tránh đợt 1 đóng nhầm đợt 2.
+- Sổ thu chi theo dòng tiền, P&L theo thực dùng: giá vốn không lấy thẳng tiền mua trong kỳ.
+- Tạm ứng không tính chi phí cho đến khi quyết toán: tránh tính hai lần.
+- Ship tách nhiều loại: mỗi loại có người chịu phí khác nhau.
+- Chi phí bếp tổng, văn phòng phân bổ cho cửa hàng còn hoạt động trong kỳ.
+- Thiết kế ráp vào màn hình đang có: thêm bước duyệt mới làm rườm rà.
+- D5 sync dùng file và hàm mới, không tạo trigger mới: tránh ảnh hưởng luồng đang chạy.
+
+## Đã thử và loại
+- Upsert với `onConflict` khi lưu: PostgREST báo lỗi, đổi sang kiểm trước rồi chèn.
+- Khớp khoản chi bỏ qua số đợt: đánh dấu "đã chi" sai.
+- Tự coi mọi chuyển khoản tên người là chuyển nội bộ: phân loại nhầm.
+- Để chi phí vận hành chung trang Công nợ NCC: chủ thấy không đúng chỗ, đã tách.
+- Một danh mục ship chung: không phân biệt được ship NCC, khách, sự kiện, nội bộ.
+- Lấy phải thu từ báo cáo công nợ iPOS: luôn trống vì POS ghi đã thu đủ.
+- Nhập đối soát từ file Sheet: chủ không còn dùng, đã bỏ nút.

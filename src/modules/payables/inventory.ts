@@ -17,6 +17,7 @@ export interface IvtLink { partner_id: string; code: string }
 
 const toNumber = (v: Cell) => (typeof v === 'number' ? Math.round(v) : Number(String(v ?? '').replace(/[^\d-]/g, '')) || 0)
 
+// TODO(handoff): Nhập công nợ NCC từ file xuất Inventory — bộ đọc này chưa thử với file Excel thật, còn vài nhà cung cấp chưa gắn người nhận — xuất một file thật, nhập ở tab "Còn nợ", so tổng nợ cuối kỳ với Inventory rồi gắn nốt
 /** Đọc file xuất từ Inventory: Công nợ → Báo cáo theo dõi → Công nợ nhà cung cấp */
 export function parseInventory(table: Cell[][]): IvtRow[] {
   const head = table.findIndex((r) => r.some((c) => /MA (NHA CUNG CAP|NCC)/.test(plain(c))))

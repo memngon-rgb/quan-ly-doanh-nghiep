@@ -73,6 +73,7 @@ export function StoreIndex() {
   return first ? <Navigate to={`/store/${first.key}`} replace /> : <Empty title="Bạn chưa được cấp mục nào" hint="Nhờ chủ cấp quyền ở Quản trị → Người dùng." />
 }
 
+// TODO(handoff): Màn hình Kiểm hàng — mới có khung trống, chưa có form và bảng dữ liệu — xin mẫu phiếu kiểm hàng đang dùng, rồi dựng form và viết migration mới
 export function StockCheck() {
   return (
     <div className="stack">

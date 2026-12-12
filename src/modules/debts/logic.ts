@@ -1,5 +1,6 @@
 import { addDays } from '../../core/format'
 
+// TODO(handoff): Trang Tổng nợ — chưa có khoản chi hộ công ty chưa hoàn và chưa có kế hoạch trả nợ theo dòng tiền — chốt số chi hộ với chủ, rồi dựng lịch trả từ due30/nextDue so với tiền về dự kiến
 export type DebtGroup = 'state' | 'loan' | 'family' | 'salary_rent' | 'other'
 export const GROUP_LABEL: Record<DebtGroup, string> = {
   state: 'Thuế và bảo hiểm', loan: 'Vay và thẻ', family: 'Người thân', salary_rent: 'Lương và mặt bằng', other: 'Nhà cung cấp và chi phí',

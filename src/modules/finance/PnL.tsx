@@ -10,6 +10,7 @@ import { useRangeData } from './data'
 
 interface Line { label: string; actual: number; plan: number; kind?: 'total' | 'sub' }
 
+// TODO(handoff): Dựng lại P&L theo khung bảng P&L tháng của công ty — thiếu cột theo chi nhánh, % doanh thu, doanh thu theo kênh, phân bổ bếp tổng/văn phòng, giá vốn theo tồn đầu/cuối kỳ — làm sau khi đủ chi phí và đối soát xong; nhóm dòng theo pl_section của danh mục, chỉ phân bổ cho cửa hàng còn hoạt động trong kỳ
 export default function PnL() {
   const [range, setRange] = useDateRange()
   const d = useRangeData(range)
