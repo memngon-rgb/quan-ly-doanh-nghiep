@@ -422,3 +422,4 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .ut-cmp.hi { font-weight:800; }
 .ut-tbl .ut-day { position:sticky; left:0; background:#fff; z-index:1; }
 .ut-tbl tr.ut-high .ut-day { background:#fff5e5; }
+.ut-price { display:block; font-size:11px; margin-top:2px; }

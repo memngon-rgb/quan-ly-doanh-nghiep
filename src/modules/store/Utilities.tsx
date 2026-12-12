@@ -1,33 +1,13 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
 import { addDays, monthLabel, monthRange, money, shiftMonth, thisMonth, today, vnDate } from '../../core/format'
-import { isDemo, sb } from '../../core/supabase'
 import { ErrorBox, Loading, Modal, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { isStore } from './PhotoBits'
 import { listMeterHistory, listMeters, listUtilityMonths, saveMeter, saveUtilityMonth, type Meter, type MeterHistory } from './api'
-import { DEFAULT_ELECTRIC_TIERS, DEFAULT_WATER_TIERS, VAT_UTILITY, dailyUse, tierCost, type Tier } from './utility'
+import { dailyUse } from './utility'
 
-interface Tariff { electric: Tier[]; water: Tier[]; vat: number }
-const DEFAULT_TARIFF: Tariff = { electric: DEFAULT_ELECTRIC_TIERS, water: DEFAULT_WATER_TIERS, vat: VAT_UTILITY }
-const LS = 'qltc-utility-tariff'
-
-async function loadTariff(): Promise<Tariff> {
-  try {
-    if (!isDemo) {
-      const { data } = await sb().from('app_settings').select('value').eq('key', 'utility_tariff').maybeSingle()
-      if (data?.value) return data.value as Tariff
-    } else {
-      const s = localStorage.getItem(LS)
-      if (s) return JSON.parse(s) as Tariff
-    }
-  } catch { /* dùng mặc định */ }
-  return DEFAULT_TARIFF
-}
-async function saveTariff(t: Tariff): Promise<void> {
-  if (isDemo) return localStorage.setItem(LS, JSON.stringify(t))
-  const { error } = await sb().from('app_settings').upsert({ key: 'utility_tariff', value: t, updated_at: new Date().toISOString() })
-  if (error) throw error
-}
+/** Chưa có hóa đơn nào thì tạm dùng đơn giá điện bình quân (đã gồm VAT) theo hóa đơn EVN 2026 của các cửa hàng. */
+const DEFAULT_KWH_PRICE = 3870
 
 type Key = 'electric' | 'water'
 const KEYS: { k: Key; label: string; unit: string }[] = [{ k: 'electric', label: 'Điện', unit: 'kWh' }, { k: 'water', label: 'Nước', unit: 'm³' }]
@@ -76,7 +56,6 @@ export default function Utilities() {
   const [ym, setYmRaw] = useState(thisMonth())
   const [closing, setClosing] = useState(false)
   const [opening, setOpening] = useState(false)
-  const [tariffOpen, setTariffOpen] = useState(false)
   const [edit, setEdit] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -87,8 +66,6 @@ export default function Utilities() {
   const canEdit = can('store.utility')
   const meters = useAsync(() => (br ? listMeters(br, addDays(m.from, -40), m.to) : Promise.resolve([] as Meter[])), [br, ym])
   const months = useAsync(() => (br ? listUtilityMonths(br) : Promise.resolve([])), [br, ym])
-  const tariff = useAsync(loadTariff, [])
-  const t = tariff.data ?? DEFAULT_TARIFF
   const rows = useMemo(() => [...(meters.data ?? [])].sort((a, b) => (a.read_date < b.read_date ? -1 : 1)), [meters.data])
   const byDate = useMemo(() => new Map(rows.map((r) => [r.read_date, r])), [rows])
   const inMonth = rows.filter((r) => r.read_date >= m.from && r.read_date <= m.to)
@@ -110,8 +87,17 @@ export default function Utilities() {
       return { start: base ? (base[k] as number) : null, cur: last ? (last[k] as number) : null, used, perDay, proj: perDay * m.days }
     }
     const e = one('electric'); const w = one('water')
-    return { electric: { ...e, est: tierCost(e.proj, t.electric) * (1 + t.vat) }, water: { ...w, est: tierCost(w.proj, t.water) * (1 + t.vat) } }
-  }, [rows, ym, t])
+    // Đơn giá = tiền ÷ lượng của hóa đơn gần nhất trước tháng đang xem (đã gồm VAT)
+    const bills = (months.data ?? []).filter((x) => x.month < ym).sort((a, b) => (a.month < b.month ? 1 : -1))
+    const eb = bills.find((x) => (x.kwh ?? 0) > 0 && (x.electric_cost ?? 0) > 0)
+    const wb = bills.find((x) => (x.m3 ?? 0) > 0 && (x.water_cost ?? 0) > 0)
+    const ep = eb ? (eb.electric_cost as number) / (eb.kwh as number) : DEFAULT_KWH_PRICE
+    const wp = wb ? (wb.water_cost as number) / (wb.m3 as number) : null
+    return {
+      electric: { ...e, price: ep, priceFrom: eb ? eb.month : null, est: e.proj * ep },
+      water: { ...w, price: wp, priceFrom: wb ? wb.month : null, est: wp === null ? null : w.proj * wp },
+    }
+  }, [rows, ym, months.data])
   const actual = (months.data ?? []).find((x) => x.month === ym)
 
   // Mỗi ngày trong tháng dùng bao nhiêu (nhiều ngày gộp một lần ghi thì chia đều)
@@ -161,7 +147,6 @@ export default function Utilities() {
         </div>
         {can('store.check') && (
           <div className="row">
-            {can('admin.users') && <button className="mem-btn" onClick={() => setTariffOpen(true)}>Biểu giá</button>}
             <button className="mem-btn" onClick={() => setClosing(true)} disabled={!br}>Nhập hóa đơn tháng</button>
           </div>
         )}
@@ -182,7 +167,10 @@ export default function Utilities() {
                     <div><span>Đã dùng</span><b>{c.start === null && c.cur === null ? '—' : f2(c.used)}</b></div>
                   </div>
                   <div className="mem-caption ut-cost">
-                    {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? <>Bình quân {f1(c.perDay)} {unit}/ngày · ước cả tháng ≈ {money(c.est)}</> : ' '}
+                    {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? (
+                      <>Bình quân {f1(c.perDay)} {unit}/ngày{c.est !== null && <> · ước cả tháng ≈ <b>{money(c.est)}</b></>}
+                        <small className="ut-price">{c.price === null ? 'Chưa có hóa đơn nước để tính tiền' : `Đơn giá ${money(c.price)}/${unit} ${c.priceFrom ? `theo hóa đơn ${monthLabel(c.priceFrom).toLowerCase()}` : 'tạm tính'}`}</small></>
+                    ) : ' '}
                   </div>
                 </div>
               )
@@ -277,7 +265,6 @@ export default function Utilities() {
       )}
       {opening && <OpeningForm branch={br} date={openDate} cur={byDate.get(openDate)} start={{ e: calc.electric.start, w: calc.water.start }} onClose={() => setOpening(false)} onSaved={meters.reload} />}
       {closing && <CloseMonthForm branch={br} ym={ym} cur={actual} estKwh={calc.electric.proj} estM3={calc.water.proj} onClose={() => setClosing(false)} onSaved={months.reload} />}
-      {tariffOpen && <TariffForm tariff={t} onClose={() => setTariffOpen(false)} onSaved={tariff.reload} />}
     </div>
   )
 }
@@ -389,33 +376,8 @@ function CloseMonthForm({ branch, ym, cur, estKwh, estM3, onClose, onSaved }: { 
           <div className="field"><label htmlFor="cm-ec">Tiền điện trên hóa đơn</label><MoneyInput id="cm-ec" value={ec} onChange={setEc} /></div>
           <div className="field"><label htmlFor="cm-wc">Tiền nước trên hóa đơn</label><MoneyInput id="cm-wc" value={wc} onChange={setWc} /></div>
         </div>
+        <div className="mem-caption">Đơn giá: điện {kwh > 0 && ec > 0 ? `${money(ec / kwh)}/kWh` : '—'} · nước {m3 > 0 && wc > 0 ? `${money(wc / m3)}/m³` : '—'} (tiền trên hóa đơn đã gồm VAT). Tháng sau ước tính theo đơn giá này.</div>
         <div className="field"><label htmlFor="cm-n">Ghi chú</label><input id="cm-n" className="input" value={note} onChange={(e) => setNote(e.target.value)} /></div>
-        <div className="row" style={{ justifyContent: 'flex-end' }}><button className="mem-btn" onClick={onClose}>Hủy</button><button className="mem-btn mem-btn-primary" onClick={() => void go()}>Lưu</button></div>
-      </div>
-    </Modal>
-  )
-}
-
-function TariffForm({ tariff, onClose, onSaved }: { tariff: Tariff; onClose: () => void; onSaved: () => void }) {
-  const toast = useToast()
-  const [t, setT] = useState<Tariff>(JSON.parse(JSON.stringify(tariff)))
-  const edit = (k: 'electric' | 'water', i: number, p: Partial<Tier>) => setT({ ...t, [k]: t[k].map((x, j) => (j === i ? { ...x, ...p } : x)) })
-  async function go() { try { await saveTariff(t); toast('Đã lưu biểu giá'); onSaved(); onClose() } catch (e) { toast(errText(e), true) } }
-  const block = (k: 'electric' | 'water', title: string, unit: string) => (
-    <div className="stack"><div className="section-title">{title}</div>
-      {t[k].map((x, i) => (
-        <div key={i} className="row">
-          <span style={{ width: 120 }}>{x.upTo === null ? 'Bậc cuối' : <>đến <input className="input" style={{ width: 70 }} type="number" aria-label="Đến mức" value={x.upTo} onChange={(e) => edit(k, i, { upTo: Number(e.target.value) })} /> {unit}</>}</span>
-          <input className="input" style={{ width: 110 }} type="number" aria-label="Đơn giá" value={x.price} onChange={(e) => edit(k, i, { price: Number(e.target.value) })} /> đ/{unit}
-        </div>
-      ))}</div>
-  )
-  return (
-    <Modal title="Biểu giá điện nước" onClose={onClose}>
-      <div className="stack">
-        {block('electric', 'Điện (bậc thang)', 'kWh')}{block('water', 'Nước (bậc thang)', 'm³')}
-        <div className="field"><label htmlFor="tf-v">VAT (%)</label><input id="tf-v" className="input" type="number" value={Math.round(t.vat * 100)} onChange={(e) => setT({ ...t, vat: Number(e.target.value) / 100 })} /></div>
-        <div className="mem-caption">Đơn giá mẫu, bạn sửa lại theo hóa đơn thật. Biểu giá dùng chung cho mọi cửa hàng.</div>
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="mem-btn" onClick={onClose}>Hủy</button><button className="mem-btn mem-btn-primary" onClick={() => void go()}>Lưu</button></div>
       </div>
     </Modal>
