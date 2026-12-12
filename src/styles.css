@@ -393,10 +393,18 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .ut-edit-row > .input { flex:1 1 200px; }
 .ut-grow { flex:1; }
 .ut-act { text-align:right; white-space:nowrap; }
-.ut-photo { cursor:pointer; }
-.ut-thumb { position:relative; display:inline-block; }
-.ut-thumb img { width:44px; height:44px; object-fit:cover; border-radius:8px; border:1px solid var(--mem-line); display:block; }
-.ut-thumb button { position:absolute; top:-6px; right:-6px; width:20px; height:20px; border-radius:50%; border:0; background:#17302d; color:#fff; font-size:13px; line-height:20px; padding:0; cursor:pointer; }
+.ut-sum .link-btn { font-size:11px; display:block; margin-left:auto; }
+.ut-tbl tr.ut-future td { color:var(--mem-muted); }
+.ut-hist th { text-align:center; } .ut-hist td { white-space:nowrap; }
+.ut-readout { font-size:12.5px; margin:6px 0 10px; min-height:18px; font-variant-numeric:tabular-nums; }
+.ut-chart { position:relative; height:120px; display:flex; align-items:flex-end; gap:2px; border-bottom:1px solid var(--mem-line); }
+.ut-bar { flex:1; height:100%; display:flex; align-items:flex-end; padding:0; border:0; background:none; cursor:pointer; min-width:0; }
+.ut-bar i { display:block; width:100%; background:var(--mem-action); border-radius:4px 4px 0 0; }
+.ut-bar.merged i { opacity:.5; }
+.ut-bar.on i, .ut-bar:hover i { background:#0d4636; }
+.ut-avg { position:absolute; left:0; right:0; border-top:1px dashed #9aa8a4; pointer-events:none; }
+.ut-axis { display:flex; gap:2px; font-size:10.5px; color:var(--mem-muted); margin-top:4px; font-variant-numeric:tabular-nums; }
+.ut-axis span { flex:1; text-align:center; min-width:0; }
 @media (max-width:600px) {
   .ut-tbl td, .ut-tbl th { padding:9px 6px; }
   .ut-tbl td.ut-act { padding-right:0; }

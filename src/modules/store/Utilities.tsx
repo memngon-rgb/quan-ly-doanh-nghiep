@@ -1,11 +1,10 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
 import { addDays, monthLabel, monthRange, money, shiftMonth, thisMonth, today, vnDate } from '../../core/format'
-import { compressImage } from '../../core/image'
 import { isDemo, sb } from '../../core/supabase'
 import { ErrorBox, Loading, Modal, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
-import { PhotoLinks, isStore } from './PhotoBits'
-import { listMeterHistory, listMeters, listUtilityMonths, saveMeter, saveUtilityMonth, uploadPhoto, type Meter, type MeterHistory } from './api'
+import { isStore } from './PhotoBits'
+import { listMeterHistory, listMeters, listUtilityMonths, saveMeter, saveUtilityMonth, type Meter, type MeterHistory } from './api'
 import { DEFAULT_ELECTRIC_TIERS, DEFAULT_WATER_TIERS, VAT_UTILITY, dailyUse, tierCost, type Tier } from './utility'
 
 interface Tariff { electric: Tier[]; water: Tier[]; vat: number }
@@ -34,6 +33,7 @@ type Key = 'electric' | 'water'
 const KEYS: { k: Key; label: string; unit: string }[] = [{ k: 'electric', label: 'Điện', unit: 'kWh' }, { k: 'water', label: 'Nước', unit: 'm³' }]
 const nf = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 })
 const f2 = (n: number) => nf.format(n)
+const fv = (n: number | null | undefined) => (n == null ? '—' : f2(n))
 const parse = (s: string): number | null => (s.trim() === '' ? null : Number(s.replace(/\s/g, '').replace(',', '.')))
 const gap = (a: string, b: string) => Math.max(1, Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000))
 
@@ -61,25 +61,27 @@ function stats(rows: Meter[], k: Key): Map<string, Stat> {
   return out
 }
 
-interface Draft { date: string; e: string; w: string; reason: string; ef: File | null; wf: File | null }
-const blank = (date: string, r?: Meter): Draft => ({ date, e: r?.electric == null ? '' : String(r.electric), w: r?.water == null ? '' : String(r.water), reason: '', ef: null, wf: null })
+interface Draft { date: string; e: string; w: string; reason: string }
+const draftOf = (date: string, r?: Meter): Draft => ({ date, e: r?.electric == null ? '' : String(r.electric), w: r?.water == null ? '' : String(r.water), reason: '' })
 
-/** Điện nước: thu ngân ghi chỉ số mỗi tối, mỗi ngày một dòng. Ngày đã qua muốn sửa phải ghi lý do, có lịch sử sửa. */
+/** Điện nước: thu ngân ghi chỉ số mỗi tối, mỗi ngày một dòng. Đã nhập thì phải bấm Sửa; ngày đã qua phải ghi lý do; có lịch sử sửa. */
 export default function Utilities() {
   const { branches: all, branchId, can } = useAuth()
   const toast = useToast()
   const branches = all.filter(isStore)
-  const [br, setBr] = useState(branches.find((b) => b.id === branchId)?.id || branches[0]?.id || '')
-  useEffect(() => { if (!br && branches[0]) setBr(branches[0].id) }, [br, branches])
-  const [ym, setYm] = useState(thisMonth())
+  const [brPick, setBr] = useState('')
+  const br = brPick || branches.find((b) => b.id === branchId)?.id || branches[0]?.id || ''
+  const [ym, setYmRaw] = useState(thisMonth())
   const [closing, setClosing] = useState(false)
   const [opening, setOpening] = useState(false)
   const [tariffOpen, setTariffOpen] = useState(false)
   const [edit, setEdit] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const setYm = (x: string) => { setYmRaw(x); setEdit(null); setErr('') }
   const m = monthRange(ym)
   const now = today()
+  const openDate = addDays(m.from, -1) // số đầu kỳ = chỉ số ngày cuối tháng trước
   const canEdit = can('store.utility')
   const meters = useAsync(() => (br ? listMeters(br, addDays(m.from, -40), m.to) : Promise.resolve([] as Meter[])), [br, ym])
   const months = useAsync(() => (br ? listUtilityMonths(br) : Promise.resolve([])), [br, ym])
@@ -88,17 +90,11 @@ export default function Utilities() {
   const rows = useMemo(() => [...(meters.data ?? [])].sort((a, b) => (a.read_date < b.read_date ? -1 : 1)), [meters.data])
   const byDate = useMemo(() => new Map(rows.map((r) => [r.read_date, r])), [rows])
   const inMonth = rows.filter((r) => r.read_date >= m.from && r.read_date <= m.to)
-  const hist = useAsync(() => listMeterHistory(inMonth.map((r) => r.id)).catch(() => [] as MeterHistory[]), [meters.data])
+  const hist = useAsync(() => listMeterHistory(rows.filter((r) => r.read_date >= openDate && r.read_date <= m.to).map((r) => r.id)).catch(() => [] as MeterHistory[]), [meters.data])
   const st = useMemo(() => ({ electric: stats(rows, 'electric'), water: stats(rows, 'water') }), [rows])
 
   const before = (k: Key, date: string) => rows.filter((r) => r.read_date < date && r[k] !== null).slice(-1)[0]
   const after = (k: Key, date: string) => rows.find((r) => r.read_date > date && r[k] !== null)
-
-  // Ô nhập của hôm nay luôn mở sẵn nếu hôm nay chưa ghi
-  useEffect(() => {
-    if (!edit && canEdit && meters.data && now >= m.from && now <= m.to && !byDate.has(now)) setEdit(blank(now))
-  }, [edit, canEdit, meters.data, byDate, ym])
-  useEffect(() => { setEdit(null); setErr('') }, [br, ym])
 
   const calc = useMemo(() => {
     const one = (k: Key) => {
@@ -109,12 +105,19 @@ export default function Utilities() {
       const used = du.reduce((s, x) => s + x.use, 0)
       const dayCount = du.reduce((s, x) => s + x.days, 0)
       const perDay = dayCount ? used / dayCount : 0
-      return { start: base ? (base[k] as number) : null, cur: last ? (last[k] as number) : null, used, proj: perDay * m.days }
+      return { start: base ? (base[k] as number) : null, cur: last ? (last[k] as number) : null, used, perDay, proj: perDay * m.days }
     }
     const e = one('electric'); const w = one('water')
     return { electric: { ...e, est: tierCost(e.proj, t.electric) * (1 + t.vat) }, water: { ...w, est: tierCost(w.proj, t.water) * (1 + t.vat) } }
   }, [rows, ym, t])
   const actual = (months.data ?? []).find((x) => x.month === ym)
+
+  // Mỗi ngày trong tháng dùng bao nhiêu (nhiều ngày gộp một lần ghi thì chia đều)
+  const daily = useMemo(() => {
+    const out = { electric: new Map<string, { v: number; merged: boolean }>(), water: new Map<string, { v: number; merged: boolean }>() }
+    for (const { k } of KEYS) for (const [d, s] of st[k]) for (let i = 0; i < s.days; i++) out[k].set(addDays(d, -i), { v: s.perDay, merged: s.days > 1 })
+    return out
+  }, [st])
 
   async function save() {
     if (!edit) return
@@ -132,13 +135,9 @@ export default function Utilities() {
     }
     if (v.electric === null && v.water === null) return setErr('Nhập ít nhất chỉ số điện hoặc nước.')
     if (cur && d < now && !edit.reason.trim()) return setErr('Ghi lý do sửa.')
-    if (d === m.to && v.electric !== null && !edit.ef && !cur?.electric_photo) return setErr('Ngày cuối tháng cần chụp đồng hồ điện.')
-    if (d === m.to && v.water !== null && !edit.wf && !cur?.water_photo) return setErr('Ngày cuối tháng cần chụp đồng hồ nước.')
     setBusy(true)
     try {
-      const ep = edit.ef ? await uploadPhoto(br, await compressImage(edit.ef)) : null
-      const wp = edit.wf ? await uploadPhoto(br, await compressImage(edit.wf)) : null
-      const row: Omit<Meter, 'id'> = { branch_id: br, read_date: d, electric: v.electric, water: v.water, electric_photo: ep || cur?.electric_photo || null, water_photo: wp || cur?.water_photo || null, note: cur?.note ?? '' }
+      const row: Omit<Meter, 'id'> = { branch_id: br, read_date: d, electric: v.electric, water: v.water, electric_photo: cur?.electric_photo ?? null, water_photo: cur?.water_photo ?? null, note: cur?.note ?? '' }
       if (cur) row.edit_reason = edit.reason.trim()
       await saveMeter(row)
       toast(cur ? 'Đã lưu chỉnh sửa' : 'Đã lưu chỉ số'); setEdit(null); meters.reload()
@@ -146,13 +145,14 @@ export default function Utilities() {
   }
 
   const days: string[] = []
-  for (let d = now < m.to ? now : m.to; d >= m.from; d = addDays(d, -1)) days.push(d)
+  for (let d = m.from; d <= m.to; d = addDays(d, 1)) days.push(d)
+  const histRows = [...(hist.data ?? [])].reverse()
 
   return (
     <div className="stack">
       <div className="spread">
         <div className="row">
-          {branches.length > 1 && <select className="input" aria-label="Cửa hàng" value={br} onChange={(e) => setBr(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
+          {branches.length > 1 && <select className="input" aria-label="Cửa hàng" value={br} onChange={(e) => { setBr(e.target.value); setEdit(null); setErr('') }}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
           <button className="mem-btn mem-btn-sm" onClick={() => setYm(shiftMonth(ym, -1))} aria-label="Tháng trước">‹</button>
           <b>{monthLabel(ym)}</b>
           <button className="mem-btn mem-btn-sm" onClick={() => setYm(shiftMonth(ym, 1))} aria-label="Tháng sau">›</button>
@@ -175,72 +175,88 @@ export default function Utilities() {
                 <div key={k} className="mem-card">
                   <div className="spread"><b>{label}</b><span className="mem-caption">{unit}</span></div>
                   <div className="ut-sum">
-                    <div><span>Đầu kỳ</span><b>{c.start === null ? '—' : f2(c.start)}</b></div>
-                    <div><span>Hiện tại</span><b>{c.cur === null ? '—' : f2(c.cur)}</b></div>
+                    <div><span>Đầu kỳ</span><b>{fv(c.start)}</b>{canEdit && <button className="link-btn" onClick={() => setOpening(true)}>Sửa</button>}</div>
+                    <div><span>Hiện tại</span><b>{fv(c.cur)}</b></div>
                     <div><span>Đã dùng</span><b>{c.start === null && c.cur === null ? '—' : f2(c.used)}</b></div>
                   </div>
                   <div className="mem-caption ut-cost">
-                    {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? <>Ước cả tháng ≈ {money(c.est)}</> : c.start === null ? (canEdit ? <button className="link-btn" onClick={() => setOpening(true)}>Nhập số đầu kỳ</button> : 'Chưa có số đầu kỳ') : ' '}
+                    {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? <>Bình quân {f2(c.perDay)} {unit}/ngày · ước cả tháng ≈ {money(c.est)}</> : ' '}
                   </div>
                 </div>
               )
             })}
           </div>
 
+          <div className="mem-grid-2">
+            {KEYS.map(({ k, label, unit }) => <DailyChart key={k} title={`${label} dùng theo ngày`} unit={unit} days={days} data={daily[k]} />)}
+          </div>
+
           <div className="mem-card">
             <div className="section-title">Chỉ số theo ngày</div>
-            {days.length === 0 ? <p className="mem-caption">Tháng này chưa tới.</p> : (
-              <div className="table-wrap"><table className="tbl keep ut-tbl">
-                <thead><tr><th>Ngày</th><th>Điện (kWh)</th><th>Nước (m³)</th><th /></tr></thead>
-                <tbody>{days.map((d) => {
-                  const r = byDate.get(d)
-                  const editing = edit?.date === d
-                  const h = r ? (hist.data ?? []).filter((x) => x.reading_id === r.id) : []
-                  const high = KEYS.some(({ k }) => st[k].get(d)?.high)
-                  return (
-                    <Fragment key={d}>
-                      <tr className={high && !editing ? 'ut-high' : undefined}>
-                        <td className="ut-day">{vnDate(d).slice(0, 5)}{d === now && <small>Hôm nay</small>}{d === m.to && <small>Chốt kỳ</small>}</td>
-                        {KEYS.map(({ k }) => (
-                          <td key={k} className="num">
-                            {editing ? (
-                              <>
-                                <input className="input ut-input" inputMode="decimal" aria-label={`Chỉ số ${k === 'electric' ? 'điện' : 'nước'}`} value={k === 'electric' ? edit.e : edit.w}
-                                  onChange={(e) => setEdit({ ...edit, [k === 'electric' ? 'e' : 'w']: e.target.value })} />
-                                <Live prev={before(k, d)} k={k} date={d} raw={k === 'electric' ? edit.e : edit.w} />
-                              </>
-                            ) : r?.[k] != null ? (
-                              <><div>{f2(r[k] as number)}</div><Use s={st[k].get(d)} /></>
-                            ) : '—'}
-                          </td>
-                        ))}
-                        <td className="ut-act">
-                          {!editing && canEdit && <button className="mem-btn mem-btn-sm" onClick={() => { setErr(''); setEdit(blank(d, r)) }}>{r ? 'Sửa' : 'Ghi bù'}</button>}
+            <div className="table-wrap"><table className="tbl keep ut-tbl">
+              <thead><tr><th>Ngày</th><th>Điện (kWh)</th><th>Nước (m³)</th><th /></tr></thead>
+              <tbody>{days.map((d) => {
+                const r = byDate.get(d)
+                const editing = edit?.date === d
+                const high = KEYS.some(({ k }) => st[k].get(d)?.high)
+                return (
+                  <Fragment key={d}>
+                    <tr className={[high && !editing ? 'ut-high' : '', d > now ? 'ut-future' : ''].join(' ').trim() || undefined}>
+                      <td className="ut-day">{vnDate(d).slice(0, 5)}{d === now && <small>Hôm nay</small>}</td>
+                      {KEYS.map(({ k, label }) => (
+                        <td key={k} className="num">
+                          {editing ? (
+                            <>
+                              <input className="input ut-input" inputMode="decimal" aria-label={`Chỉ số ${label.toLowerCase()}`} value={k === 'electric' ? edit.e : edit.w}
+                                onChange={(e) => setEdit({ ...edit, [k === 'electric' ? 'e' : 'w']: e.target.value })} />
+                              <Live prev={before(k, d)} k={k} date={d} raw={k === 'electric' ? edit.e : edit.w} />
+                            </>
+                          ) : r?.[k] != null ? (
+                            <><div>{f2(r[k] as number)}</div><Use s={st[k].get(d)} /></>
+                          ) : d > now ? '' : '—'}
                         </td>
-                      </tr>
-                      {editing && (
-                        <tr className="ut-edit"><td colSpan={4}>
-                          <div className="row ut-edit-row">
-                            {r && d < now && <input className="input" placeholder="Lý do sửa (bắt buộc)" value={edit.reason} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} />}
-                            <PhotoPick label="Ảnh điện" file={edit.ef} onChange={(f) => setEdit({ ...edit, ef: f })} />
-                            <PhotoPick label="Ảnh nước" file={edit.wf} onChange={(f) => setEdit({ ...edit, wf: f })} />
-                            <span className="ut-grow" />
-                            {(r || d !== now) && <button className="mem-btn mem-btn-sm" onClick={() => { setErr(''); setEdit(null) }}>Hủy</button>}
-                            <button className="mem-btn mem-btn-primary mem-btn-sm" disabled={busy} onClick={() => void save()}>{busy ? 'Đang lưu' : 'Lưu'}</button>
-                          </div>
-                        </td></tr>
-                      )}
-                      {editing && err && <tr className="ut-edit"><td colSpan={4}><div className="alert bad" role="alert">{err}</div></td></tr>}
-                      {!editing && r && (h.length > 0 || r.electric_photo || r.water_photo) && (
-                        <tr className="ut-edit"><td colSpan={4}>
-                          <div className="row ut-edit-row">
-                            {h.length > 0 && <MeterHistoryView now={r} rows={h} />}
-                            <span className="ut-grow" />
-                            <PhotoLinks paths={[r.electric_photo ?? '', r.water_photo ?? ''].filter(Boolean)} />
-                          </div>
-                        </td></tr>
-                      )}
-                    </Fragment>
+                      ))}
+                      <td className="ut-act">
+                        {!editing && canEdit && d <= now && (
+                          <button className="mem-btn mem-btn-sm" onClick={() => { setErr(''); setEdit(draftOf(d, r)) }}>{r ? 'Sửa' : 'Nhập'}</button>
+                        )}
+                      </td>
+                    </tr>
+                    {editing && (
+                      <tr className="ut-edit"><td colSpan={4}>
+                        <div className="row ut-edit-row">
+                          {r && d < now && <input className="input" placeholder="Lý do sửa (bắt buộc)" aria-label="Lý do sửa" value={edit.reason} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} />}
+                          <span className="ut-grow" />
+                          <button className="mem-btn mem-btn-sm" onClick={() => { setErr(''); setEdit(null) }}>Hủy</button>
+                          <button className="mem-btn mem-btn-primary mem-btn-sm" disabled={busy} onClick={() => void save()}>{busy ? 'Đang lưu' : 'Lưu'}</button>
+                        </div>
+                        {err && <div className="alert bad" role="alert" style={{ marginTop: 8 }}>{err}</div>}
+                      </td></tr>
+                    )}
+                  </Fragment>
+                )
+              })}</tbody>
+            </table></div>
+          </div>
+
+          <div className="mem-card">
+            <div className="section-title">Lịch sử sửa số liệu</div>
+            {histRows.length === 0 ? <p className="mem-caption">Chưa có lần sửa nào.</p> : (
+              <div className="table-wrap"><table className="tbl ut-hist">
+                <thead><tr><th>Lúc sửa</th><th>Ngày số</th><th>Người sửa</th><th>Điện</th><th>Nước</th><th>Lý do</th></tr></thead>
+                <tbody>{histRows.map((h) => {
+                  const same = (hist.data ?? []).filter((x) => x.reading_id === h.reading_id)
+                  const nx = same[same.indexOf(h) + 1]?.before ?? rows.find((r) => r.id === h.reading_id) ?? h.before
+                  const cell = (k: Key) => (h.before[k] === nx[k] ? fv(nx[k]) : <>{fv(h.before[k])} → <b>{fv(nx[k])}</b></>)
+                  return (
+                    <tr key={h.id}>
+                      <td>{new Date(h.changed_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</td>
+                      <td>{h.before.read_date === openDate ? 'Đầu kỳ' : vnDate(h.before.read_date).slice(0, 5)}</td>
+                      <td>{h.changed_by_name || 'Không rõ'}</td>
+                      <td className="num">{cell('electric')}</td>
+                      <td className="num">{cell('water')}</td>
+                      <td>{h.reason || '—'}</td>
+                    </tr>
                   )
                 })}</tbody>
               </table></div>
@@ -248,9 +264,43 @@ export default function Utilities() {
           </div>
         </>
       )}
-      {opening && <OpeningForm branch={br} date={addDays(m.from, -1)} cur={byDate.get(addDays(m.from, -1))} onClose={() => setOpening(false)} onSaved={meters.reload} />}
+      {opening && <OpeningForm branch={br} date={openDate} cur={byDate.get(openDate)} start={{ e: calc.electric.start, w: calc.water.start }} onClose={() => setOpening(false)} onSaved={meters.reload} />}
       {closing && <CloseMonthForm branch={br} ym={ym} cur={actual} estKwh={calc.electric.proj} estM3={calc.water.proj} onClose={() => setClosing(false)} onSaved={months.reload} />}
       {tariffOpen && <TariffForm tariff={t} onClose={() => setTariffOpen(false)} onSaved={tariff.reload} />}
+    </div>
+  )
+}
+
+/** Cột dùng mỗi ngày, có đường bình quân. Chạm vào cột để xem số. */
+function DailyChart({ title, unit, days, data }: { title: string; unit: string; days: string[]; data: Map<string, { v: number; merged: boolean }> }) {
+  const [on, setOn] = useState<string | null>(null)
+  const vals = days.map((d) => data.get(d)).filter((x): x is { v: number; merged: boolean } => !!x)
+  const max = Math.max(0, ...vals.map((x) => x.v))
+  const avg = vals.length ? vals.reduce((s, x) => s + x.v, 0) / vals.length : 0
+  const top = days.reduce<string | null>((b, d) => ((data.get(d)?.v ?? -1) > (b ? data.get(b)?.v ?? -1 : -1) ? d : b), null)
+  const sel = on ? data.get(on) : undefined
+  const last = days[days.length - 1]
+  const lastN = Number(last?.slice(8) ?? 0)
+  return (
+    <div className="mem-card">
+      <div className="spread"><b>{title}</b><span className="mem-caption">{unit}/ngày</span></div>
+      <div className="ut-readout">
+        {on ? <>{vnDate(on).slice(0, 5)}: <b>{sel ? f2(sel.v) : '—'}</b> {sel && unit}{sel?.merged ? ' (chia đều nhiều ngày)' : ''}</>
+          : vals.length ? <>Bình quân <b>{f2(avg)}</b> · cao nhất <b>{f2(max)}</b> ({top ? vnDate(top).slice(0, 5) : ''})</> : 'Chưa có số'}
+      </div>
+      <div className="ut-chart" onMouseLeave={() => setOn(null)}>
+        {max > 0 && <div className="ut-avg" style={{ bottom: `${(avg / max) * 100}%` }} />}
+        {days.map((d) => {
+          const x = data.get(d)
+          return (
+            <button key={d} type="button" className={`ut-bar${x?.merged ? ' merged' : ''}${on === d ? ' on' : ''}`} aria-label={`${vnDate(d)}: ${x ? `${f2(x.v)} ${unit}` : 'chưa có'}`}
+              onMouseEnter={() => setOn(d)} onFocus={() => setOn(d)} onClick={() => setOn(d)}>
+              {x && max > 0 && <i style={{ height: `${Math.max(2, (x.v / max) * 100)}%` }} />}
+            </button>
+          )
+        })}
+      </div>
+      <div className="ut-axis">{days.map((d) => { const n = Number(d.slice(8)); return <span key={d}>{d === last || ((n === 1 || n % 5 === 0) && n <= lastN - 2) ? n : ''}</span> })}</div>
     </div>
   )
 }
@@ -272,66 +322,33 @@ function Live({ prev, k, date, raw }: { prev?: Meter; k: Key; date: string; raw:
   return <div className="ut-use">+{f2(use)}{days > 1 ? ` · ${days} ngày` : ''}</div>
 }
 
-function PhotoPick({ label, file, onChange }: { label: string; file: File | null; onChange: (f: File | null) => void }) {
-  const [url, setUrl] = useState('')
-  useEffect(() => {
-    if (!file) return setUrl('')
-    const u = URL.createObjectURL(file); setUrl(u)
-    return () => URL.revokeObjectURL(u)
-  }, [file])
-  if (file) return <span className="ut-thumb"><img src={url} alt={label} /><button type="button" aria-label={`Bỏ ${label.toLowerCase()}`} onClick={() => onChange(null)}>×</button></span>
-  return (
-    <label className="mem-btn mem-btn-sm ut-photo">📷 {label}
-      <input type="file" accept="image/*" hidden onChange={(e) => onChange(e.target.files?.[0] ?? null)} />
-    </label>
-  )
-}
-
-function MeterHistoryView({ now, rows }: { now: Meter; rows: MeterHistory[] }) {
-  return (
-    <details className="shift-history">
-      <summary>Đã sửa {rows.length} lần</summary>
-      {rows.map((h, i) => {
-        const next = rows[i + 1]?.before ?? now
-        const ch = KEYS.filter(({ k }) => h.before[k] !== next[k])
-        return (
-          <div key={h.id}>
-            <b>{new Date(h.changed_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })} · {h.changed_by_name || 'Không rõ'}</b>
-            {h.reason && <div className="mem-caption">Lý do: {h.reason}</div>}
-            {ch.map(({ k, label }) => (
-              <div key={k} className="shift-change"><span>{label}</span><span>{h.before[k] == null ? '—' : f2(h.before[k] as number)}</span><span>→</span><span>{next[k] == null ? '—' : f2(next[k] as number)}</span></div>
-            ))}
-            {ch.length === 0 && <div className="mem-caption">Đổi ảnh</div>}
-          </div>
-        )
-      })}
-    </details>
-  )
-}
-
-/** Lần đầu dùng (chưa có số tháng trước): nhập chỉ số đầu kỳ, lưu vào ngày cuối tháng trước. */
-function OpeningForm({ branch, date, cur, onClose, onSaved }: { branch: string; date: string; cur?: Meter; onClose: () => void; onSaved: () => void }) {
+/** Số đầu kỳ tự lấy từ chỉ số ngày cuối tháng trước; nút Sửa để chỉnh khi cần (có lý do nếu đã có số). */
+function OpeningForm({ branch, date, cur, start, onClose, onSaved }: { branch: string; date: string; cur?: Meter; start: { e: number | null; w: number | null }; onClose: () => void; onSaved: () => void }) {
   const toast = useToast()
-  const [e, setE] = useState(cur?.electric == null ? '' : String(cur.electric))
-  const [w, setW] = useState(cur?.water == null ? '' : String(cur.water))
+  const [e, setE] = useState(String(cur?.electric ?? start.e ?? ''))
+  const [w, setW] = useState(String(cur?.water ?? start.w ?? ''))
+  const [reason, setReason] = useState('')
   const [err, setErr] = useState('')
   async function go() {
     const en = parse(e); const wn = parse(w)
     if ((en !== null && !Number.isFinite(en)) || (wn !== null && !Number.isFinite(wn))) return setErr('Chỉ số phải là số.')
     if (en === null && wn === null) return setErr('Nhập ít nhất một chỉ số.')
+    if (cur && !reason.trim()) return setErr('Ghi lý do sửa.')
     try {
       const row: Omit<Meter, 'id'> = { branch_id: branch, read_date: date, electric: en, water: wn, electric_photo: cur?.electric_photo ?? null, water_photo: cur?.water_photo ?? null, note: cur?.note ?? '' }
-      if (cur) row.edit_reason = 'Nhập số đầu kỳ'
+      if (cur) row.edit_reason = reason.trim()
       await saveMeter(row); toast('Đã lưu số đầu kỳ'); onSaved(); onClose()
     } catch (x) { setErr(errText(x)) }
   }
   return (
-    <Modal title={`Số đầu kỳ (chỉ số ngày ${vnDate(date)})`} onClose={onClose}>
+    <Modal title="Sửa số đầu kỳ" onClose={onClose}>
       <div className="stack">
+        <div className="mem-caption">Là chỉ số ngày {vnDate(date)} (cuối kỳ trước).</div>
         <div className="form-grid">
           <div className="field"><label htmlFor="op-e">Chỉ số điện (kWh)</label><input id="op-e" className="input ut-input" inputMode="decimal" value={e} onChange={(x) => setE(x.target.value)} /></div>
           <div className="field"><label htmlFor="op-w">Chỉ số nước (m³)</label><input id="op-w" className="input ut-input" inputMode="decimal" value={w} onChange={(x) => setW(x.target.value)} /></div>
         </div>
+        {cur && <div className="field"><label htmlFor="op-r">Lý do sửa</label><input id="op-r" className="input" value={reason} onChange={(x) => setReason(x.target.value)} /></div>}
         {err && <div className="alert bad" role="alert">{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="mem-btn" onClick={onClose}>Hủy</button><button className="mem-btn mem-btn-primary" onClick={() => void go()}>Lưu</button></div>
       </div>
