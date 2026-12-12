@@ -371,3 +371,33 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 /* Nút thao tác ở đầu trang: nhỏ gọn, nằm cùng hàng với bộ lọc */
 .head-actions .mem-btn { padding:9px 12px; font-size:12px; border-radius:9px; }
 .head-actions .mem-btn svg { width:14px; height:14px; }
+
+/* Điện nước: chỉ số theo ngày */
+.ut-sum { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:10px; }
+.ut-sum > div { text-align:right; }
+.ut-sum span { display:block; font-size:11px; color:var(--mem-muted); font-weight:700; }
+.ut-sum b { font-size:18px; font-variant-numeric:tabular-nums; }
+.ut-cost { margin-top:8px; text-align:right; min-height:18px; }
+.link-btn { background:none; border:0; padding:0; color:var(--mem-action); font-weight:700; font-size:12px; cursor:pointer; text-decoration:underline; }
+.ut-tbl th { text-align:center; }
+.ut-tbl td { vertical-align:top; }
+.ut-day { white-space:nowrap; font-weight:700; }
+.ut-day small { display:block; font-size:10.5px; font-weight:700; color:var(--mem-action); }
+.ut-input { text-align:right; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; width:100%; min-width:84px; }
+.ut-use { font-size:11.5px; color:var(--mem-muted); margin-top:2px; }
+.ut-use.hi { color:#b3261e; font-weight:700; } .ut-use.dn { color:#1e7b3c; }
+.ut-tbl tr.ut-high td { background:#fff5e5; }
+.ut-tbl tr.ut-edit td { border-top:0; padding-top:0; background:#fff; }
+.ut-tbl tr.ut-edit:hover td { background:#fff; }
+.ut-edit-row { flex-wrap:wrap; gap:8px; }
+.ut-edit-row > .input { flex:1 1 200px; }
+.ut-grow { flex:1; }
+.ut-act { text-align:right; white-space:nowrap; }
+.ut-photo { cursor:pointer; }
+.ut-thumb { position:relative; display:inline-block; }
+.ut-thumb img { width:44px; height:44px; object-fit:cover; border-radius:8px; border:1px solid var(--mem-line); display:block; }
+.ut-thumb button { position:absolute; top:-6px; right:-6px; width:20px; height:20px; border-radius:50%; border:0; background:#17302d; color:#fff; font-size:13px; line-height:20px; padding:0; cursor:pointer; }
+@media (max-width:600px) {
+  .ut-tbl td, .ut-tbl th { padding:9px 6px; }
+  .ut-tbl td.ut-act { padding-right:0; }
+}

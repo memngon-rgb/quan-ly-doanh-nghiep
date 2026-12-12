@@ -16,7 +16,12 @@ export interface AppReview {
 export interface Meter {
   id: string; branch_id: string; read_date: string
   electric: number | null; water: number | null; electric_photo: string | null; water_photo: string | null; note: string
+  /** Lý do sửa lần gần nhất (bắt buộc khi sửa ngày đã qua). */
+  edit_reason?: string
+  updated_at?: string | null
 }
+/** Bản cũ của một dòng chỉ số trước mỗi lần sửa. Bảng store_meter_history. */
+export interface MeterHistory { id: number; reading_id: string; changed_at: string; changed_by_name: string; reason: string; before: Meter }
 export interface UtilityMonth { branch_id: string; month: string; kwh: number | null; m3: number | null; electric_cost: number | null; water_cost: number | null; note: string }
 
 const branchEq = <T extends { eq: (c: string, v: string) => T }>(q: T, b: string): T => (b ? q.eq('branch_id', b) : q)
@@ -98,11 +103,22 @@ export async function saveMeter(m: Omit<Meter, 'id'>): Promise<void> {
   if (isDemo) {
     const rows = loadTable<Meter>('store_meter_readings', () => [])
     const dup = rows.find((x) => x.branch_id === m.branch_id && x.read_date === m.read_date)
+    if (dup) {
+      const hist = loadTable<MeterHistory>('store_meter_history', () => [])
+      saveTable('store_meter_history', [...hist, { id: Date.now(), reading_id: dup.id, changed_at: new Date().toISOString(), changed_by_name: 'Demo', reason: m.edit_reason ?? '', before: dup }])
+    }
     saveTable('store_meter_readings', dup ? rows.map((x) => (x.id === dup.id ? { ...m, id: dup.id } : x)) : [...rows, { ...m, id: uid() }])
     return
   }
   const { error } = await sb().from('store_meter_readings').upsert(m, { onConflict: 'branch_id,read_date' })
   if (error) throw error
+}
+export async function listMeterHistory(ids: string[]): Promise<MeterHistory[]> {
+  if (!ids.length) return []
+  if (isDemo) return loadTable<MeterHistory>('store_meter_history', () => []).filter((h) => ids.includes(h.reading_id))
+  const { data, error } = await sb().from('store_meter_history').select('id,reading_id,changed_at,changed_by_name,reason,before').in('reading_id', ids).order('changed_at').order('id')
+  if (error) throw error
+  return data as MeterHistory[]
 }
 export async function listUtilityMonths(branchId: string): Promise<UtilityMonth[]> {
   if (isDemo) return loadTable<UtilityMonth>('store_utility_monthly', () => []).filter((r) => !branchId || r.branch_id === branchId)
