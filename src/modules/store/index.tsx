@@ -3,8 +3,8 @@ import type { AppModule } from '../../core/types'
 import StoreSection, { StockCheck, StoreIndex } from './StoreHub'
 import StoreOverview from './Overview'
 
-const ANY = 'store.shift|store.review|store.revenue|store.close|store.utility|store.view'
-const SALES = 'store.close|store.revenue|store.view'
+const ANY = 'store.shift|store.review|store.revenue|store.close|store.cash|store.utility|store.view'
+const SALES = 'store.close|store.cash|store.revenue|store.view'
 const REVIEWS = 'store.review|store.shift|store.view'
 const UTILITIES = 'store.utility|store.view'
 

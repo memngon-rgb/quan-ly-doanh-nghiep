@@ -163,3 +163,70 @@ export async function resolveIssue(id: string, note: string): Promise<void> {
   const { error } = await sb().from('store_issues').update({ status: 'resolved', resolved_at: new Date().toISOString(), resolved_note: note }).eq('id', id)
   if (error) throw error
 }
+
+/* ---------- Quỹ tiền mặt: phiếu nộp tiền (bảng store_cash_handovers) ---------- */
+export type HandoverStatus = 'counted' | 'handed' | 'received' | 'cancelled'
+export interface CashHandover {
+  id: string; branch_id: string; slip_no: string; handover_date: string; period_from: string; period_to: string
+  expected: number; amount: number; denoms: Record<string, number>
+  payer_name: string; payer_phone: string; payer_role: string
+  receiver_name: string; receiver_phone: string; receiver_role: string
+  content: string; diff_reason: string; status: HandoverStatus
+  destination: '' | 'bank' | 'advance'; dest_note: string
+  received_at: string | null; handed_at?: string | null; created_at?: string
+}
+export type HandoverDraft = Omit<CashHandover, 'id' | 'received_at' | 'created_at'> & { id?: string }
+
+/** true khi Supabase chưa có bảng store_cash_handovers (chưa chạy 0036_cash_fund.sql). */
+export let handoverTableMissing = false
+
+export async function listHandovers(branchId: string): Promise<CashHandover[]> {
+  if (isDemo) return loadTable<CashHandover>('store_cash_handovers', () => []).filter((h) => !branchId || h.branch_id === branchId)
+  let q = sb().from('store_cash_handovers').select('*')
+  if (branchId) q = q.eq('branch_id', branchId)
+  const { data, error } = await q.order('handover_date', { ascending: false }).order('slip_no', { ascending: false })
+  if (error && (error.code === 'PGRST205' || error.code === '42P01')) { handoverTableMissing = true; return [] }
+  if (error) throw error
+  handoverTableMissing = false
+  return (data as CashHandover[]).map((h) => ({ ...h, expected: Number(h.expected), amount: Number(h.amount) }))
+}
+
+export async function saveHandover(h: HandoverDraft): Promise<void> {
+  if (isDemo) {
+    const rows = loadTable<CashHandover>('store_cash_handovers', () => [])
+    const row = { ...h, id: h.id ?? uid(), received_at: h.status === 'received' ? new Date().toISOString() : null } as CashHandover
+    saveTable('store_cash_handovers', h.id ? rows.map((x) => (x.id === h.id ? row : x)) : [...rows, row])
+    return
+  }
+  const body = { ...h, updated_at: new Date().toISOString() }
+  const { error } = h.id
+    ? await sb().from('store_cash_handovers').update(body).eq('id', h.id)
+    : await sb().from('store_cash_handovers').insert(body)
+  if (error) throw error
+}
+
+/** Quản lý vận hành xác nhận đã nhận tiền và ghi tiền đi đâu (nộp ngân hàng / tạm ứng bếp tổng). */
+/** Thu ngân xác nhận đã bàn giao tiền của phiếu cho quản lý vận hành. */
+export async function handOverSlip(id: string): Promise<void> {
+  const patch = { status: 'handed' as const, handed_at: new Date().toISOString(), updated_at: new Date().toISOString() }
+  if (isDemo) {
+    const rows = loadTable<CashHandover>('store_cash_handovers', () => [])
+    saveTable('store_cash_handovers', rows.map((x) => (x.id === id ? { ...x, ...patch } : x)))
+    return
+  }
+  const { data: u } = await sb().auth.getUser()
+  const { error } = await sb().from('store_cash_handovers').update({ ...patch, handed_by: u.user?.id ?? null }).eq('id', id)
+  if (error) throw error
+}
+
+export async function receiveHandover(id: string, destination: 'bank' | 'advance', destNote: string): Promise<void> {
+  const patch = { status: 'received' as const, destination, dest_note: destNote, received_at: new Date().toISOString(), updated_at: new Date().toISOString() }
+  if (isDemo) {
+    const rows = loadTable<CashHandover>('store_cash_handovers', () => [])
+    saveTable('store_cash_handovers', rows.map((x) => (x.id === id ? { ...x, ...patch } : x)))
+    return
+  }
+  const { data: u } = await sb().auth.getUser()
+  const { error } = await sb().from('store_cash_handovers').update({ ...patch, received_by: u.user?.id ?? null }).eq('id', id)
+  if (error) throw error
+}

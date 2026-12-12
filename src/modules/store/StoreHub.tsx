@@ -9,6 +9,7 @@ import ShiftReports from './ShiftReports'
 import { ActualsPanel } from '../finance/Actuals'
 import ShiftCloseForm from './ShiftClose'
 import Utilities from './Utilities'
+import CashFund from './CashFund'
 
 function Revenue({ range, setRange }: { range: Range; setRange: (r: Range) => void }) {
   const { branchId } = useAuth()
@@ -23,6 +24,7 @@ export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
     key: 'sales', title: 'Doanh thu & Thu chi',
     tabs: [
       { key: 'close', label: 'Sổ thu ngân', perm: 'store.close', el: () => <ShiftCloseForm /> },
+      { key: 'cash', label: 'Quỹ tiền mặt', perm: 'store.close|store.cash', el: () => <CashFund /> },
       { key: 'revenue', label: 'Đối soát cửa hàng', perm: 'store.revenue', el: (r, set) => <Revenue range={r} setRange={set} /> },
     ],
   },
