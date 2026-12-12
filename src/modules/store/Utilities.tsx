@@ -33,12 +33,14 @@ type Key = 'electric' | 'water'
 const KEYS: { k: Key; label: string; unit: string }[] = [{ k: 'electric', label: 'Điện', unit: 'kWh' }, { k: 'water', label: 'Nước', unit: 'm³' }]
 const nf = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 })
 const f2 = (n: number) => nf.format(n)
+const nf1 = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
+const f1 = (n: number) => nf1.format(n)
 const fv = (n: number | null | undefined) => (n == null ? '—' : f2(n))
 const parse = (s: string): number | null => (s.trim() === '' ? null : Number(s.replace(/\s/g, '').replace(',', '.')))
 const gap = (a: string, b: string) => Math.max(1, Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000))
 
 /** Lượng dùng của mỗi lần ghi so với lần ghi trước đó, so sánh với ngày trước và bình quân 7 lần gần nhất. */
-interface Stat { use: number; days: number; perDay: number; diff: number | null; high: boolean }
+interface Stat { use: number; days: number; perDay: number; delta: number | null; diff: number | null; high: boolean }
 function stats(rows: Meter[], k: Key): Map<string, Stat> {
   const out = new Map<string, Stat>()
   const rates: number[] = []
@@ -53,7 +55,7 @@ function stats(rows: Meter[], k: Key): Map<string, Stat> {
       const last = rates[rates.length - 1]
       const recent = rates.slice(-7)
       const avg = recent.reduce((s, x) => s + x, 0) / (recent.length || 1)
-      out.set(r.read_date, { use, days, perDay, diff: last && last > 0 ? (perDay - last) / last : null, high: recent.length >= 3 && avg > 0 && perDay > avg * 1.3 })
+      out.set(r.read_date, { use, days, perDay, delta: last === undefined ? null : perDay - last, diff: last && last > 0 ? (perDay - last) / last : null, high: recent.length >= 3 && avg > 0 && perDay > avg * 1.3 })
       rates.push(perDay)
     }
     prev = r
@@ -180,7 +182,7 @@ export default function Utilities() {
                     <div><span>Đã dùng</span><b>{c.start === null && c.cur === null ? '—' : f2(c.used)}</b></div>
                   </div>
                   <div className="mem-caption ut-cost">
-                    {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? <>Bình quân {f2(c.perDay)} {unit}/ngày · ước cả tháng ≈ {money(c.est)}</> : ' '}
+                    {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? <>Bình quân {f1(c.perDay)} {unit}/ngày · ước cả tháng ≈ {money(c.est)}</> : ' '}
                   </div>
                 </div>
               )
@@ -193,8 +195,11 @@ export default function Utilities() {
 
           <div className="mem-card">
             <div className="section-title">Chỉ số theo ngày</div>
-            <div className="table-wrap"><table className="tbl keep ut-tbl">
-              <thead><tr><th>Ngày</th><th>Điện (kWh)</th><th>Nước (m³)</th><th /></tr></thead>
+            <div className="table-wrap ut-wrap"><table className="tbl keep ut-tbl">
+              <thead>
+                <tr><th rowSpan={2} className="ut-day-h">Ngày</th><th colSpan={3} className="ut-g">Điện (kWh)</th><th colSpan={3} className="ut-g">Nước (m³)</th><th rowSpan={2} /></tr>
+                <tr>{KEYS.map(({ k }) => <Fragment key={k}><th className="ut-g">Chỉ số</th><th>Dùng</th><th>So hôm trước</th></Fragment>)}</tr>
+              </thead>
               <tbody>{days.map((d) => {
                 const r = byDate.get(d)
                 const editing = edit?.date === d
@@ -203,19 +208,25 @@ export default function Utilities() {
                   <Fragment key={d}>
                     <tr className={[high && !editing ? 'ut-high' : '', d > now ? 'ut-future' : ''].join(' ').trim() || undefined}>
                       <td className="ut-day">{vnDate(d).slice(0, 5)}{d === now && <small>Hôm nay</small>}</td>
-                      {KEYS.map(({ k, label }) => (
-                        <td key={k} className="num">
-                          {editing ? (
-                            <>
+                      {KEYS.map(({ k, label }) => {
+                        const x = st[k].get(d)
+                        return editing ? (
+                          <Fragment key={k}>
+                            <td className="num ut-g">
                               <input className="input ut-input" inputMode="decimal" aria-label={`Chỉ số ${label.toLowerCase()}`} value={k === 'electric' ? edit.e : edit.w}
                                 onChange={(e) => setEdit({ ...edit, [k === 'electric' ? 'e' : 'w']: e.target.value })} />
-                              <Live prev={before(k, d)} k={k} date={d} raw={k === 'electric' ? edit.e : edit.w} />
-                            </>
-                          ) : r?.[k] != null ? (
-                            <><div>{f2(r[k] as number)}</div><Use s={st[k].get(d)} /></>
-                          ) : d > now ? '' : '—'}
-                        </td>
-                      ))}
+                            </td>
+                            <td className="num"><Live prev={before(k, d)} k={k} date={d} raw={k === 'electric' ? edit.e : edit.w} /></td>
+                            <td />
+                          </Fragment>
+                        ) : (
+                          <Fragment key={k}>
+                            <td className="num ut-g">{r?.[k] != null ? f2(r[k] as number) : d > now ? '' : '—'}</td>
+                            <td className="num">{x ? <>{f2(x.use)}{x.days > 1 && <small className="ut-sub">{x.days} ngày · {f1(x.perDay)}/ngày</small>}</> : ''}</td>
+                            <td className="num"><Cmp s={x} /></td>
+                          </Fragment>
+                        )
+                      })}
                       <td className="ut-act">
                         {!editing && canEdit && d <= now && (
                           <button className="mem-btn mem-btn-sm" onClick={() => { setErr(''); setEdit(draftOf(d, r)) }}>{r ? 'Sửa' : 'Nhập'}</button>
@@ -223,7 +234,7 @@ export default function Utilities() {
                       </td>
                     </tr>
                     {editing && (
-                      <tr className="ut-edit"><td colSpan={4}>
+                      <tr className="ut-edit"><td colSpan={8}>
                         <div className="row ut-edit-row">
                           {r && d < now && <input className="input" placeholder="Lý do sửa (bắt buộc)" aria-label="Lý do sửa" value={edit.reason} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} />}
                           <span className="ut-grow" />
@@ -285,8 +296,8 @@ function DailyChart({ title, unit, days, data }: { title: string; unit: string; 
     <div className="mem-card">
       <div className="spread"><b>{title}</b><span className="mem-caption">{unit}/ngày</span></div>
       <div className="ut-readout">
-        {on ? <>{vnDate(on).slice(0, 5)}: <b>{sel ? f2(sel.v) : '—'}</b> {sel && unit}{sel?.merged ? ' (chia đều nhiều ngày)' : ''}</>
-          : vals.length ? <>Bình quân <b>{f2(avg)}</b> · cao nhất <b>{f2(max)}</b> ({top ? vnDate(top).slice(0, 5) : ''})</> : 'Chưa có số'}
+        {on ? <>{vnDate(on).slice(0, 5)}: <b>{sel ? f1(sel.v) : '—'}</b> {sel && unit}{sel?.merged ? ' (chia đều nhiều ngày)' : ''}</>
+          : vals.length ? <>Bình quân <b>{f1(avg)}</b> · cao nhất <b>{f2(max)}</b> ({top ? vnDate(top).slice(0, 5) : ''})</> : 'Chưa có số'}
       </div>
       <div className="ut-chart" onMouseLeave={() => setOn(null)}>
         {max > 0 && <div className="ut-avg" style={{ bottom: `${(avg / max) * 100}%` }} />}
@@ -305,11 +316,16 @@ function DailyChart({ title, unit, days, data }: { title: string; unit: string; 
   )
 }
 
-/** Dòng nhỏ dưới chỉ số: dùng bao nhiêu, tăng giảm so với ngày trước. */
-function Use({ s }: { s?: Stat }) {
-  if (!s) return null
-  const pct = s.diff === null ? '' : ` ${s.diff >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(s.diff * 100))}%`
-  return <div className={`ut-use${s.high ? ' hi' : s.diff !== null && s.diff < 0 ? ' dn' : ''}`}>+{f2(s.use)}{s.days > 1 ? ` · ${s.days} ngày` : pct}</div>
+/** So với ngày trước: chênh bao nhiêu và bao nhiêu % (theo lượng dùng bình quân mỗi ngày). */
+function Cmp({ s }: { s?: Stat }) {
+  if (!s || s.delta === null || s.diff === null) return null
+  const up = s.delta > 0
+  const flat = Math.abs(s.diff) < 0.005
+  return (
+    <span className={`ut-cmp${flat ? '' : up ? ' up' : ' dn'}${s.high ? ' hi' : ''}`}>
+      {flat ? '=' : up ? '▲' : '▼'} {s.delta > 0 ? '+' : ''}{f1(s.delta)}<small>{flat ? '0%' : `${up ? '+' : ''}${Math.round(s.diff * 100)}%`}</small>
+    </span>
+  )
 }
 
 /** Đang gõ: tính luôn dùng thêm bao nhiêu so với lần ghi trước. */
@@ -319,7 +335,7 @@ function Live({ prev, k, date, raw }: { prev?: Meter; k: Key; date: string; raw:
   const use = v - (prev[k] as number)
   if (use < 0) return <div className="ut-use hi">Nhỏ hơn {f2(prev[k] as number)}</div>
   const days = gap(prev.read_date, date)
-  return <div className="ut-use">+{f2(use)}{days > 1 ? ` · ${days} ngày` : ''}</div>
+  return <div className="ut-use">{f2(use)}{days > 1 ? ` · ${days} ngày` : ''}</div>
 }
 
 /** Số đầu kỳ tự lấy từ chỉ số ngày cuối tháng trước; nút Sửa để chỉnh khi cần (có lý do nếu đã có số). */
