@@ -165,12 +165,15 @@ export default function Utilities() {
                     <div><span>Đầu kỳ</span><b>{fv(c.start)}</b>{canEdit && <button className="link-btn" onClick={() => setOpening(true)}>Sửa</button>}</div>
                     <div><span>Hiện tại</span><b>{fv(c.cur)}</b></div>
                     <div><span>Đã dùng</span><b>{c.start === null && c.cur === null ? '—' : f2(c.used)}</b></div>
+                    <div><span>Đơn giá</span><b>{c.price === null ? '—' : money(c.price)}</b></div>
+                    <div className="ut-total"><span>Thành tiền</span><b>{c.price === null || (c.start === null && c.cur === null) ? '—' : money(c.used * c.price)}</b></div>
                   </div>
                   <div className="mem-caption ut-cost">
                     {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? (
                       <>Bình quân {f1(c.perDay)} {unit}/ngày{c.est !== null && <> · ước cả tháng ≈ <b>{money(c.est)}</b></>}
-                        <small className="ut-price">{c.price === null ? 'Chưa có hóa đơn nước để tính tiền' : `Đơn giá ${money(c.price)}/${unit} ${c.priceFrom ? `theo hóa đơn ${monthLabel(c.priceFrom).toLowerCase()}` : 'tạm tính'}`}</small></>
+</>
                     ) : ' '}
+                    <small className="ut-price">{c.price === null ? 'Chưa có hóa đơn nước để tính đơn giá' : `Đơn giá ${c.priceFrom ? `theo hóa đơn ${monthLabel(c.priceFrom).toLowerCase()}` : 'tạm tính'}, đã gồm VAT`}</small>
                   </div>
                 </div>
               )
