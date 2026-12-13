@@ -1,18 +1,22 @@
 import { useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../../core/auth'
 import { DateRangePicker, useDateRange } from '../../core/DateRange'
 import { addDays, money, monthRange, pct, short, today, vnDate } from '../../core/format'
 import { BranchSelect } from '../../core/BranchSelect'
-import { ErrorBox, Loading, PageHead } from '../../core/ui'
+import { ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
+import { FOOD_COST_GOOD, FOOD_COST_HIGH, foodCostTone, foodCostTotals, loadFoodCost } from './FoodCost'
 import { IconTrend, IconWallet, IconChart } from '../../core/icons'
 import { rangePlan, simulate, summarize } from './calc'
 import { useRangeData } from './data'
 import { GROUP_LABEL, type Group } from './types'
 
 export default function Dashboard() {
-  const { can } = useAuth()
+  const { can, branchId } = useAuth()
   const [range, setRange] = useDateRange()
   const d = useRangeData(range)
+  // Food cost chỉ đọc view, lỗi hay chưa có dữ liệu thì ô tự ẩn, không ảnh hưởng phần còn lại của trang
+  const fc = useAsync(() => loadFoodCost(branchId, range.from, range.to).catch(() => null), [branchId, range.from, range.to])
 
   const v = useMemo(() => {
     if (!d.data) return null
@@ -83,6 +87,28 @@ export default function Dashboard() {
         <Metric label="Lãi gộp" value={money(gross)} note={inMonth.revenue > 0 ? `Biên ${pct(gross / inMonth.revenue)}` : ''} icon={<IconTrend />} bg="var(--mem-blue)" />
         <Metric label="Dòng tiền (thu − chi)" value={money(inMonth.income - inMonth.expense)} note={`Thu ${short(inMonth.income)} · Chi ${short(inMonth.expense)}`} icon={<IconWallet />} bg="var(--mem-green-soft)" tone={inMonth.income - inMonth.expense >= 0 ? 'pos' : 'neg'} />
       </div>
+
+      {fc.data && fc.data.rows.length > 0 && (() => {
+        const f = foodCostTotals(fc.data.rows)
+        if (!f.revenueEx) return null
+        return (
+          <div className="mem-card spread" style={{ flexWrap: 'wrap', gap: 16 }}>
+            <div>
+              <div className="mem-caption" style={{ fontWeight: 700 }}>Food cost % trong kỳ · CHƯA VAT</div>
+              <div className="mem-kpi" style={{ marginTop: 6, color: foodCostTone(f.p) }}>{pct(f.p)}</div>
+              <div className="mem-caption">
+                {f.p <= FOOD_COST_GOOD ? 'Tốt' : f.p > FOOD_COST_HIGH ? 'Cao, cần xem lại' : 'Hơi cao'} (tốt ≤ {pct(FOOD_COST_GOOD)}, cao &gt; {pct(FOOD_COST_HIGH)})
+              </div>
+            </div>
+            <div className="mem-caption" style={{ lineHeight: 1.7, textAlign: 'right' }}>
+              Cost NVL chưa VAT <b>{money(f.cost)}</b> / Doanh thu chưa VAT <b>{money(f.revenueEx)}</b>
+              {fc.data.vatEstimated && <> (VAT tạm tính 8%)</>}<br />
+              Nếu so với doanh thu có VAT: {pct(f.pGross)}<br />
+              <Link to="/finance/food-cost">Xem theo nguồn, cửa hàng, món →</Link>
+            </div>
+          </div>
+        )
+      })()}
 
       <div className="mem-grid-main">
         <div className="mem-card stack">
