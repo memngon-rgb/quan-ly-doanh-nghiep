@@ -2,6 +2,8 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../core/auth'
 import { BranchSelect } from '../../core/BranchSelect'
+import { DateRangePicker, type Range } from '../../core/DateRange'
+import StoreSummary from './StoreSummary'
 import { addDays, money, num, today, vnDate } from '../../core/format'
 import { Empty, ErrorBox, Loading, Modal, PageHead, errText, useAsync, useToast } from '../../core/ui'
 import { listActuals, listPayments, listTx } from '../finance/api'
@@ -11,8 +13,21 @@ import { isStore } from './PhotoBits'
 
 const days = (from: string) => Math.max(0, Math.round((Date.parse(today()) - Date.parse(from)) / 86_400_000))
 
-/** Tổng quan khối cửa hàng: những việc đang mở cần theo dõi, giải trình. */
+/** Tổng quan cửa hàng: báo cáo các mục theo khoảng ngày (thu ngân xem được), rồi việc đang mở (quản lý). */
 export default function StoreOverview() {
+  const { can } = useAuth()
+  const [range, setRange] = useState<Range>({ from: today(), to: today() })
+  return (
+    <div className="stack">
+      <PageHead title="Tổng quan cửa hàng" controls={<><DateRangePicker value={range} onChange={setRange} /><BranchSelect /></>} />
+      <StoreSummary range={range} />
+      {can('store.overview') && <OpenWork />}
+    </div>
+  )
+}
+
+/** Những việc đang mở cần theo dõi, giải trình (quyền store.overview). */
+function OpenWork() {
   const { branches: all, branchId } = useAuth()
   const navigate = useNavigate()
   const toast = useToast()
@@ -47,7 +62,7 @@ export default function StoreOverview() {
 
   return (
     <div className="stack">
-      <PageHead title="Tổng quan cửa hàng" sub="Những việc đang mở: hàng hóa cần theo dõi, đối soát cần giải trình, báo cáo chưa xem. Xong việc nào thì mục đó tự biến mất." controls={<BranchSelect />} />
+      <div className="section-title ss-head">Việc đang mở</div>
       {!loading && total === 0 && <div className="alert good"><div><span className="t">Không có việc nào đang mở.</span> Mọi thứ đã được xử lý.</div></div>}
 
       <div className="mem-card stack">

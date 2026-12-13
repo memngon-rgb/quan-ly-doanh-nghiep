@@ -15,6 +15,10 @@ const nf = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 })
 const f2 = (n: number) => nf.format(n)
 const nf1 = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
 const f1 = (n: number) => nf1.format(n)
+// bảng theo ngày: điện số nguyên, nước luôn 2 chữ số lẻ để dấu phẩy thẳng cột
+const nfE = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
+const nfW = new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const fk = (k: Key, n: number) => (k === 'electric' ? nfE : nfW).format(n)
 const fv = (n: number | null | undefined) => (n == null ? '—' : f2(n))
 const parse = (s: string): number | null => (s.trim() === '' ? null : Number(s.replace(/\s/g, '').replace(',', '.')))
 const gap = (a: string, b: string) => Math.max(1, Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000))
@@ -212,9 +216,9 @@ export default function Utilities() {
                           </Fragment>
                         ) : (
                           <Fragment key={k}>
-                            <td className="num ut-g">{r?.[k] != null ? f2(r[k] as number) : d > now ? '' : '—'}</td>
-                            <td className="num">{x ? <>{f2(x.use)}{x.days > 1 && <small className="ut-sub">{x.days} ngày · {f1(x.perDay)}/ngày</small>}</> : ''}</td>
-                            <td className="num"><Cmp s={x} /></td>
+                            <td className="num ut-g">{r?.[k] != null ? fk(k, r[k] as number) : d > now ? '' : '—'}</td>
+                            <td className="num">{x ? <>{fk(k, x.use)}{x.days > 1 && <small className="ut-sub">{x.days} ngày · {f1(x.perDay)}/ngày</small>}</> : ''}</td>
+                            <td className="num"><Cmp s={x} k={k} /></td>
                           </Fragment>
                         )
                       })}
@@ -307,13 +311,13 @@ function DailyChart({ title, unit, days, data }: { title: string; unit: string; 
 }
 
 /** So với ngày trước: chênh bao nhiêu và bao nhiêu % (theo lượng dùng bình quân mỗi ngày). */
-function Cmp({ s }: { s?: Stat }) {
+function Cmp({ s, k }: { s?: Stat; k: Key }) {
   if (!s || s.delta === null || s.diff === null) return null
   const up = s.delta > 0
   const flat = Math.abs(s.diff) < 0.005
   return (
     <span className={`ut-cmp${flat ? '' : up ? ' up' : ' dn'}${s.high ? ' hi' : ''}`}>
-      {flat ? '=' : up ? '▲' : '▼'} {s.delta > 0 ? '+' : ''}{f1(s.delta)}<small>{flat ? '0%' : `${up ? '+' : ''}${Math.round(s.diff * 100)}%`}</small>
+      {flat ? '=' : up ? '▲' : '▼'} {s.delta > 0 ? '+' : ''}{fk(k, s.delta)}<small>{flat ? '0%' : `${up ? '+' : ''}${Math.round(s.diff * 100)}%`}</small>
     </span>
   )
 }

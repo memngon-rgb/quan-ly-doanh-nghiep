@@ -13,7 +13,7 @@ export const storeModule: AppModule = {
   id: 'store',
   title: 'Báo cáo cửa hàng',
   nav: [
-    { path: '/store/overview', label: 'Tổng quan cửa hàng', icon: <IconHome />, perm: 'store.overview' },
+    { path: '/store/overview', label: 'Tổng quan cửa hàng', icon: <IconHome />, perm: ANY },
     { path: '/store/sales', label: 'Doanh thu & Thu chi', icon: <IconReceipt />, perm: SALES },
     { path: '/store/reviews', label: 'Đánh giá cửa hàng', icon: <IconStar />, perm: REVIEWS },
     { path: '/store/utilities', label: 'Điện nước', icon: <IconBolt />, perm: UTILITIES },
@@ -21,7 +21,7 @@ export const storeModule: AppModule = {
     { path: '/store/stock', label: 'Kiểm hàng', icon: <IconBox />, perm: 'store.overview' },
   ],
   routes: [
-    { path: '/store/overview', element: <StoreOverview />, perm: 'store.overview' },
+    { path: '/store/overview', element: <StoreOverview />, perm: ANY },
     { path: '/store', element: <StoreIndex />, perm: ANY },
     { path: '/store/sales', element: <StoreSection key="sales" section="sales" />, perm: SALES },
     { path: '/store/reviews', element: <StoreSection key="reviews" section="reviews" />, perm: REVIEWS },

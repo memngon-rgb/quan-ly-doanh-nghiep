@@ -305,7 +305,6 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .drp-btn:hover { border-color:#c4d2c8; }
 .drp-pop { position:absolute; top:calc(100% + 8px); left:0; z-index:40; display:flex; background:#fff; border:1px solid var(--mem-line); border-radius:var(--mem-radius-lg); box-shadow:0 24px 60px rgba(23,48,45,.18); padding:14px; gap:14px; max-width:calc(100vw - 32px); }
 .drp-side { display:flex; flex-direction:column; gap:8px; min-width:136px; padding-right:14px; border-right:1px solid var(--mem-line); }
-.drp-toggle { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--mem-muted); cursor:pointer; padding-bottom:6px; }
 .drp-preset { border:0; background:#f2f5f1; color:var(--mem-ink); border-radius:9px; padding:9px 12px; text-align:left; font-weight:700; font-size:12.5px; cursor:pointer; }
 .drp-preset:hover { background:var(--mem-green-soft); color:var(--mem-green); }
 .drp-nav { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
@@ -322,9 +321,7 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 @media (max-width:760px) {
   .drp-pop { flex-direction:column; }
   .drp-side { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--mem-line); padding:0 0 12px; min-width:0; }
-  .drp-toggle { display:none; }
   .drp-months { flex-direction:column; gap:12px; }
-  .drp-months .drp-month:nth-child(2) { display:none; }
 }
 
 /* Số thực nhận: nhóm theo ngày */
@@ -490,3 +487,19 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
   .print-only .a5-body { margin-top:12px; gap:16px; }
   .print-only .a5-sign { margin-top:14px; }
 }
+.sc-list tbody tr { cursor:pointer; }
+.sc-list tbody tr:hover td { background:#f6f8f5; }
+.sc-list tfoot th, .sc-list tfoot th.num { text-align:center; }
+.ut-act .mem-btn-sm { min-width:56px; justify-content:center; }
+.ut-tbl thead th:last-child { border-bottom:1px solid var(--mem-line); }
+/* Điện nước: bảng theo ngày căn giữa tất cả (chị dặn 13/12) */
+.ut-tbl td, .ut-tbl td.num, .ut-tbl td.ut-act { text-align:center; }
+.ut-tbl .ut-cmp { display:inline-block; }
+/* Tổng quan cửa hàng: ô số theo khoảng ngày */
+.ss-sum { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); margin-top:0; }
+.ss-sum small { display:block; font-size:11px; color:var(--mem-muted); margin-top:2px; }
+.ss-sum b.cf-bad { color:#b3261e; }
+.ss-ut { border:1px solid var(--mem-line); border-radius:12px; padding:12px 14px; }
+.ss-head { margin-top:8px; }
+.ss-sum > div:nth-child(4) { grid-column:auto; }
+@media (max-width:640px){ .ss-tbl th, .ss-tbl td { padding:8px 4px; font-size:12.5px; } }

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
 import { ErrorBox, Loading, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { money, num, today, vnDate } from '../../core/format'
+import { DateRangePicker, type Range } from '../../core/DateRange'
 import { checkShiftClose, listRates, listShiftCloses, listShiftHistory, saveShiftClose } from '../finance/api'
 import type { CancelItem, CashItem, ShiftClose, ShiftHistory, ShiftLine, SlipSales } from '../finance/types'
 import { isStore } from './PhotoBits'
@@ -37,10 +38,14 @@ export default function ShiftCloseForm() {
   const toast = useToast()
   const stores = useMemo(() => branches.filter(isStore), [branches])
   const [branch, setBranch] = useState(branchId && stores.some((s) => s.id === branchId) ? branchId : stores[0]?.id ?? '')
-  const [date, setDate] = useState(today())
+  // một ngày: nhập/xem ca; nhiều ngày (tháng này, 7 ngày…): bảng các ca đã chốt
+  const [range, setRange] = useState<Range>({ from: today(), to: today() })
+  const date = range.from
+  const single = range.from === range.to
+  const pickRange = (r: Range) => setRange(r.from === r.to && r.from > today() ? { from: today(), to: today() } : r)
   const [shift, setShift] = useState<'morning' | 'evening'>(new Date().getHours() < 15 ? 'morning' : 'evening')
   const rates = useAsync(listRates, [])
-  const list = useAsync(() => (branch ? listShiftCloses(branch, date, date) : Promise.resolve([] as ShiftClose[])), [branch, date])
+  const list = useAsync(() => (branch ? listShiftCloses(branch, range.from, range.to > today() ? today() : range.to) : Promise.resolve([] as ShiftClose[])), [branch, range.from, range.to])
   const [d, setD] = useState<Record<string, Draft>>({})
   const [reasons, setReasons] = useState<Record<string, string>>({})
   const [openFloat, setOpenFloat] = useState(1000000)
@@ -50,8 +55,8 @@ export default function ShiftCloseForm() {
   const [busy, setBusy] = useState(false)
   const [sales, setSales] = useState<Record<'counter' | 'app', SlipSales>>({ counter: NO_SALES, app: NO_SALES })
 
-  const existing = list.data?.find((c) => c.shift === shift) ?? null
-  const history = useAsync(() => (can('store.check') || can('store.close') ? listShiftHistory((list.data ?? []).map((c) => c.id)) : Promise.resolve([] as ShiftHistory[])), [list.data])
+  const existing = single ? list.data?.find((c) => c.shift === shift) ?? null : null
+  const history = useAsync(() => (single && (can('store.check') || can('store.close')) ? listShiftHistory((list.data ?? []).map((c) => c.id)) : Promise.resolve([] as ShiftHistory[])), [list.data])
   // Ca đã chốt chỉ để xem; bấm Chỉnh sửa mới mở ô
   const [editing, setEditing] = useState(false)
   useEffect(() => setEditing(false), [branch, date, shift])
@@ -135,14 +140,15 @@ export default function ShiftCloseForm() {
           <select className="input" value={branch} onChange={(e) => setBranch(e.target.value)} style={{ maxWidth: 240 }}>
             {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
-          <input className="input" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} style={{ maxWidth: 170 }} />
-          <div className="seg" role="tablist">
+          <DateRangePicker value={range} onChange={pickRange} />
+          {single && <div className="seg" role="tablist">
             {(['morning', 'evening'] as const).map((s) => <button key={s} role="tab" aria-selected={shift === s} className={shift === s ? 'on' : ''} onClick={() => setShift(s)}>{SHIFT_LABEL[s]}</button>)}
-          </div>
+          </div>}
         </div>
         {list.error ? <ErrorBox error={list.error} /> : list.loading && <Loading />}
       </div>
 
+      {!single ? <ShiftList rows={list.data ?? []} loading={list.loading} onOpen={(c) => { setRange({ from: c.close_date, to: c.close_date }); setShift(c.shift) }} /> : (<>
       <fieldset className="stack shift-fields" disabled={readOnly}>
       <div className="mem-card pay-grid sales-grid">
         <span className="pay-head">Doanh thu</span>
@@ -265,6 +271,46 @@ export default function ShiftCloseForm() {
         <div className="mem-card">
           <History now={existing} rows={(history.data ?? []).filter((h) => h.shift_id === existing.id)} />
         </div>
+      )}
+      </>)}
+    </div>
+  )
+}
+
+/** Số dự kiến của một dòng: tiền mặt theo POS trừ chi, cộng thu khác trong ca; các dòng khác theo POS */
+const expectedOf = (c: ShiftClose, l: ShiftLine) =>
+  l.src === 'cash' ? l.pos - c.expenses.reduce((s, x) => s + x.amount, 0) + c.other_income.reduce((s, x) => s + x.amount, 0) : l.pos
+
+/** Các ca đã chốt trong khoảng ngày; bấm một dòng để mở ca đó */
+function ShiftList({ rows, loading, onOpen }: { rows: ShiftClose[]; loading: boolean; onOpen: (c: ShiftClose) => void }) {
+  if (loading) return null
+  const list = [...rows].sort((a, b) => (a.close_date + (a.shift === 'evening' ? 1 : 0)).localeCompare(b.close_date + (b.shift === 'evening' ? 1 : 0)))
+  const sum = (c: ShiftClose, f: (l: ShiftLine) => boolean) => c.lines.filter(f).reduce((s, l) => s + (l.actual ?? 0), 0)
+  const diff = (c: ShiftClose) => c.lines.reduce((s, l) => s + (l.actual ?? 0) - expectedOf(c, l), 0)
+  const tot = { cash: 0, other: 0, diff: 0 }
+  for (const c of list) { tot.cash += sum(c, (l) => l.src === 'cash'); tot.other += sum(c, (l) => l.src !== 'cash'); tot.diff += diff(c) }
+  return (
+    <div className="mem-card">
+      <div className="section-title">Các ca đã chốt</div>
+      {!list.length ? <p className="mem-caption">Chưa có ca nào đã chốt trong khoảng này.</p> : (
+        <div className="table-wrap"><table className="tbl cf-tbl cf-center sc-list">
+          <thead><tr><th>Ngày</th><th>Ca</th><th>Tiền mặt</th><th>Không tiền mặt</th><th>Tổng thực thu</th><th>Chênh lệch</th><th>Kiểm</th></tr></thead>
+          <tbody>{list.map((c) => {
+            const cash = sum(c, (l) => l.src === 'cash'); const other = sum(c, (l) => l.src !== 'cash'); const d = diff(c)
+            return (
+              <tr key={c.id} onClick={() => onOpen(c)}>
+                <td>{vnDate(c.close_date)}</td>
+                <td>{SHIFT_LABEL[c.shift]}</td>
+                <td className="num">{num(cash)}</td>
+                <td className="num">{num(other)}</td>
+                <td className="num"><b>{num(cash + other)}</b></td>
+                <td className={`num ${d ? 'cf-bad' : ''}`}>{d ? num(d) : '—'}</td>
+                <td>{c.checked_at ? 'Đã kiểm' : ''}</td>
+              </tr>
+            )
+          })}</tbody>
+          <tfoot><tr><th colSpan={2}>Tổng {list.length} ca</th><th className="num">{num(tot.cash)}</th><th className="num">{num(tot.other)}</th><th className="num">{num(tot.cash + tot.other)}</th><th className="num">{tot.diff ? num(tot.diff) : '—'}</th><th /></tr></tfoot>
+        </table></div>
       )}
     </div>
   )

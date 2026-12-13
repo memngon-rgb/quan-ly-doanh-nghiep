@@ -58,10 +58,9 @@ function Month({ ym, pick, value, onPick }: { ym: string; pick: string | null; v
   )
 }
 
-/** Chọn khoảng ngày kiểu iPOS: lối tắt bên trái, lịch 1–2 tháng, bấm ngày đầu rồi ngày cuối. */
+/** Chọn khoảng ngày kiểu iPOS: lối tắt bên trái, lịch một tháng, bấm ngày đầu rồi ngày cuối. */
 export function DateRangePicker({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
   const [open, setOpen] = useState(false)
-  const [two, setTwo] = useState(true)
   const [view, setView] = useState(value.from.slice(0, 7))
   const [pick, setPick] = useState<string | null>(null)
   const [alignRight, setAlignRight] = useState(false)
@@ -81,7 +80,7 @@ export function DateRangePicker({ value, onChange }: { value: Range; onChange: (
       setView(value.from.slice(0, 7))
       // Nút nằm nửa bên phải màn hình thì mở lịch về phía trái để không bị cắt mất
       const r = ref.current?.getBoundingClientRect()
-      setAlignRight(!!r && r.left + 640 > window.innerWidth)
+      setAlignRight(!!r && r.left + 460 > window.innerWidth)
     }
     setOpen(!open)
     setPick(null)
@@ -105,7 +104,6 @@ export function DateRangePicker({ value, onChange }: { value: Range; onChange: (
       {open && (
         <div className={`drp-pop${alignRight ? ' right' : ''}`} role="dialog" aria-label="Chọn khoảng ngày">
           <div className="drp-side">
-            <label className="drp-toggle"><input type="checkbox" checked={two} onChange={(e) => setTwo(e.target.checked)} /> Hiển thị 2 tháng</label>
             {PRESETS.map((p) => <button key={p.label} type="button" className="drp-preset" onClick={() => apply(p.get())}>{p.label}</button>)}
           </div>
           <div className="drp-cals">
@@ -116,7 +114,6 @@ export function DateRangePicker({ value, onChange }: { value: Range; onChange: (
             </div>
             <div className="drp-months">
               <Month ym={view} pick={pick} value={value} onPick={onPick} />
-              {two && <Month ym={shiftMonth(view, 1)} pick={pick} value={value} onPick={onPick} />}
             </div>
           </div>
         </div>
