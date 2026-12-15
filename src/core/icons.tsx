@@ -23,3 +23,4 @@ export const IconBriefcase = () => I(<><rect x="3" y="7" width="18" height="13" 
 export const IconWallet = () => I(<><path d="M3 7a2 2 0 012-2h13v4" /><rect x="3" y="7" width="18" height="13" rx="2" /><circle cx="16.5" cy="13.5" r="1" /></>)
 export const IconTrend = () => I(<><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></>)
 export const IconAlert = () => I(<><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18h.01" /></>)
+export const IconMegaphone = () => I(<><path d="M3 10v4a1 1 0 001 1h3l6 4V5L7 9H4a1 1 0 00-1 1z" /><path d="M17 8.5a5 5 0 010 7M19.5 6a8.5 8.5 0 010 12" /></>)

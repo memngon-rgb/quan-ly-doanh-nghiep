@@ -24,6 +24,11 @@ const PAYABLE_PERMS = [
   { code: 'payable.edit', label: 'Nhập lệnh, đặt tên, đối chiếu' },
 ]
 
+const MARKETING_PERMS = [
+  { code: 'mkt.view', label: 'Xem chỉ số social' },
+  { code: 'mkt.edit', label: 'Nhập số liệu, quản lý kênh' },
+]
+
 const RECEIVABLE_PERMS = [
   { code: 'receivable.view', label: 'Xem phải thu khách' },
   { code: 'receivable.edit', label: 'Ghi nhận đơn nợ, khách trả tiền' },
@@ -191,6 +196,16 @@ function UserForm({ user, onClose, onSaved }: { user: UserRow; onClose: () => vo
               })}
             </div>
             <span className="mem-caption">Kế toán mặc định có đủ, Quản lý mặc định chỉ xem. Chủ luôn có đủ.</span></div>
+        )}
+        {role !== 'owner' && (
+          <div className="field"><span className="lbl">Quyền mục “Marketing”</span>
+            <div className="chip-row">
+              {MARKETING_PERMS.map((p) => {
+                const on = perms.includes(p.code)
+                return <button key={p.code} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setPerms(on ? perms.filter((x) => x !== p.code) : [...perms, p.code])}>{p.label}</button>
+              })}
+            </div>
+            <span className="mem-caption">Quản lý mặc định chỉ xem. Nhân viên marketing: cấp cả hai. Chủ luôn có đủ.</span></div>
         )}
         {!self && <ResetPin userId={user.id} />}
         <label className="row" style={{ cursor: self ? 'not-allowed' : 'pointer' }}><input type="checkbox" checked={active} disabled={self} onChange={(e) => setActive(e.target.checked)} /> Cho phép đăng nhập</label>
