@@ -1,6 +1,6 @@
-# Trạng thái dự án (12/12/2026)
+# Trạng thái dự án (15/12/2026)
 
-Commit mới nhất `e29f523`, chưa push. Chưa commit: 6 dòng comment TODO(handoff) và file này.
+Nhánh `claude/practical-fermat-30sj9h` (đã push, chưa gộp main): thêm đồng bộ VietinBank eFAST từ mail (mục dưới).
 
 ## Đang làm dở
 - `src/modules/finance/reconLogic.ts:71` — ngày bán của tiền Xanh SM. Tiếp: kiểm với sao kê (cần xác nhận), rồi lùi 1 ngày như nhánh Grab.
@@ -20,6 +20,16 @@ Kiểm chứng chung: `tsc --noEmit` không lỗi (12/12). Việc này chỉ ch�
   - Tạm ứng `src/modules/advances/`, Tổng nợ `src/modules/debts/`
   - Chốt ca `src/modules/store/ShiftClose.tsx`, theo người nhận `src/modules/finance/Counterparties.tsx`
   - Đặt lại PIN `supabase/functions/admin-users/` (đã deploy chưa: cần xác nhận)
+
+## Đồng bộ VietinBank eFAST từ mail (xong, đang chạy tự động từ 15/12)
+Chủ KHÔNG nhập tay sao kê VietinBank eFAST nữa. Mail eFAST → Apps Script → Supabase.
+- Hộp thư nhận: phuongoanh.14071999@gmail.com (chỉ VietinBank; mail VPBank cá nhân KHÔNG dùng). Project Apps Script "MEM_BANK_MAIL" tạo bằng chính tài khoản này, trigger `memBANK_tuDong` 5 phút/lần (0 token Claude). Project cũ dưới tài khoản memngon: bỏ, không cài trigger (hộp đó thiếu mail số dư).
+- Mã: luật thuần `src/modules/bankmail/logic.ts` (planBalance, planOrders, balanceGaps) → `npm run build:gas` sinh `apps-script/MEM_BANK_LOGIC.gs` và tệp dán một lần `apps-script/MEM_BANK_TRON_BO.gs`. Sửa luật thì build lại, chủ dán lại TRON_BO vào Apps Script. Script Property `SB_WEB_KEY` = khoá secret (chủ tự dán, không đưa vào chat).
+- DB: migration `0039_bank_mail.sql` (đã chạy): bảng nhật ký `bank_mail_tx` (msg_id khoá chính, kind balance/order_pending/order_approved, processed_at, matched_tx_id); `pay_orders.approved_at`, `pay_orders.source` ('efast-mail' khi mail tạo). Thu chi do mail tạo có `external_key = efast|<msg_id>`, chi nhánh CÔNG TY, tài khoản 119002970964.
+- Luật: mail số dư ghép dòng chuyển khoản sẵn có (cùng loại, số tiền, lệch ≤1 ngày, nội dung hoặc TK đối ứng) rồi mới tạo mới, tự phân loại như nhập sao kê. Lệnh: theo mã eFAST; lệnh tay chưa mã thì điền mã khi cùng tiền + cùng nội dung; mail trừ tiền "CT DI:<mã> + nội dung lệnh" → Đã chi; tệp lương F… ghép chùm trừ tiền cùng giây có tổng bằng lệnh; hoá đơn (nội dung "null") ghép khoản trừ duy nhất đúng tiền trong 7 ngày; mail chờ duyệt quá 3 ngày không duyệt, không có tiền đi → không tạo / lệnh mail cũ chuyển huỷ.
+- Kết quả lần nạp 15/12 (đã kiểm DB): 344 mail; ghép 108 dòng nhập tay 30/11–09/12, tạo 120 dòng 10–15/12 (17 dòng "Chưa phân loại" chờ chủ xếp), tạo 23 lệnh, cập nhật 20; chuỗi số dư 01/12→nay không hở; 0 khoá trùng.
+- Còn lại: gộp nhánh vào main + deploy để hiện nhãn "Đã duyệt trên eFAST…" (`src/modules/payables/DebtTab.tsx`); theo dõi log "CẢNH BÁO chuỗi số dư hở" trong Apps Script → Lần thực thi.
+- Bẫy đã gặp: UrlFetchApp từ chối URL có `|` `"` chưa mã hoá; ghi chú dán tay có tiền tố mã ngân hàng, đuôi "; thoi gian GD:…" và " | ghi chú" → so nội dung qua `body()`; service_role cần `grant select on all tables` (có trong 0039); API quản trị api.supabase.com không dùng được → migration chủ tự chạy trong SQL Editor.
 
 ## Việc tiếp theo, theo thứ tự phụ thuộc
 1. Xác nhận migration 0016–0034 đã chạy đến đâu (`supabase/migrations/`), rồi deploy `admin-users`.
