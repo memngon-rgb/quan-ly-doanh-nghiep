@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "build:gas": "esbuild src/modules/bankmail/gas.ts --bundle --format=iife --global-name=MemBank --target=es2019 --charset=utf8 --banner:js=\"// TỆP SINH TỰ ĐỘNG từ src/modules/bankmail (npm run build:gas). Không sửa tay: sửa mã nguồn rồi build lại.\" --outfile=apps-script/MEM_BANK_LOGIC.gs"
+    "build:gas": "esbuild src/modules/bankmail/gas.ts --bundle --format=iife --global-name=MemBank --target=es2019 --charset=utf8 --banner:js=\"// TỆP SINH TỰ ĐỘNG từ src/modules/bankmail (npm run build:gas). Không sửa tay: sửa mã nguồn rồi build lại.\" --outfile=apps-script/MEM_BANK_LOGIC.gs && node -e \"const f=require('fs');f.writeFileSync('apps-script/MEM_BANK_TRON_BO.gs','// DÁN NGUYÊN TỆP NÀY VÀO APPS SCRIPT (gộp MEM_BANK_MAIL.gs + MEM_BANK_LOGIC.gs). Sinh bằng npm run build:gas, không sửa tay.\\n\\n'+f.readFileSync('apps-script/MEM_BANK_MAIL.gs','utf8')+'\\n\\n'+f.readFileSync('apps-script/MEM_BANK_LOGIC.gs','utf8'))\""
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
