@@ -12,6 +12,8 @@ export interface ShiftReport {
 export interface AppReview {
   id: string; branch_id: string; review_date: string; channel: string
   no_new: boolean; good_count: number; bad_count: number; note: string; incident: string; photos: string[]
+  /** Chỉ kênh Google (gmap): điểm sao và tổng số đánh giá đang hiện trên Google Maps. Migration 0039. */
+  rating?: number | null; total_count?: number | null
 }
 export interface Meter {
   id: string; branch_id: string; read_date: string
@@ -88,8 +90,14 @@ export async function saveAppReviews(rows: Omit<AppReview, 'id'>[]): Promise<voi
     saveTable('store_app_reviews', [...map.values()])
     return
   }
-  const { error } = await sb().from('store_app_reviews').upsert(rows, { onConflict: 'branch_id,review_date,channel' })
-  if (error) throw error
+  // Chỉ gửi rating/total_count khi có nhập, để form vẫn lưu được khi chưa chạy migration 0039.
+  const clean = rows.map(({ rating, total_count, ...r }) => (rating == null && total_count == null ? r : { ...r, rating: rating ?? null, total_count: total_count ?? null }))
+  const has = clean.some((r) => 'rating' in r)
+  const { error } = await sb().from('store_app_reviews').upsert(has ? clean.map((r) => ({ rating: null, total_count: null, ...r })) : clean, { onConflict: 'branch_id,review_date,channel' })
+  if (error) {
+    if (has && /rating|total_count/.test(error.message)) throw new Error('Chưa có cột điểm Google: cần chạy migration 0039_google_rating.sql trong Supabase SQL Editor.')
+    throw error
+  }
 }
 
 /* ---------- Điện nước ---------- */
@@ -228,5 +236,33 @@ export async function receiveHandover(id: string, destination: 'bank' | 'advance
   }
   const { data: u } = await sb().auth.getUser()
   const { error } = await sb().from('store_cash_handovers').update({ ...patch, received_by: u.user?.id ?? null }).eq('id', id)
+  if (error) throw error
+}
+
+/* ---------- Đánh giá khách (từng đánh giá, gắn nhóm vấn đề). Migration 0040. ---------- */
+export interface CustomerReview {
+  id: string; branch_id: string; review_date: string; channel: string; stars: number
+  customer: string; content: string; groups: string[]; issues: string[]; action: string; photos: string[]
+}
+export async function listCustomerReviews(branchId: string, from: string, to: string): Promise<CustomerReview[]> {
+  if (isDemo) return loadTable<CustomerReview>('store_customer_reviews', () => []).filter((r) => (!branchId || r.branch_id === branchId) && r.review_date >= from && r.review_date <= to)
+    .sort((a, b) => (a.review_date < b.review_date ? 1 : -1))
+  const { data, error } = await branchEq(sb().from('store_customer_reviews').select('*').gte('review_date', from).lte('review_date', to), branchId)
+    .order('review_date', { ascending: false }).order('created_at', { ascending: false })
+  if (error) throw error
+  return data as CustomerReview[]
+}
+export async function saveCustomerReview(r: Omit<CustomerReview, 'id'> & { id?: string }): Promise<void> {
+  if (isDemo) {
+    const rows = loadTable<CustomerReview>('store_customer_reviews', () => [])
+    saveTable('store_customer_reviews', r.id ? rows.map((x) => (x.id === r.id ? { ...x, ...r, id: x.id } : x)) : [{ ...r, id: uid() }, ...rows])
+    return
+  }
+  const { error } = r.id ? await sb().from('store_customer_reviews').update(r).eq('id', r.id) : await sb().from('store_customer_reviews').insert(r)
+  if (error) throw error
+}
+export async function deleteCustomerReview(id: string): Promise<void> {
+  if (isDemo) { saveTable('store_customer_reviews', loadTable<CustomerReview>('store_customer_reviews', () => []).filter((x) => x.id !== id)); return }
+  const { error } = await sb().from('store_customer_reviews').delete().eq('id', id)
   if (error) throw error
 }

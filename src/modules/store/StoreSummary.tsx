@@ -6,8 +6,10 @@ import { addDays, money, num, today, vnDate } from '../../core/format'
 import { ErrorBox, Loading, useAsync } from '../../core/ui'
 import { listShiftCloses } from '../finance/api'
 import type { ShiftClose, ShiftLine, SlipSales } from '../finance/types'
-import { listAppReviews, listHandovers, listMeters, listUtilityMonths, type CashHandover, type Meter } from './api'
+import { listCustomerReviews, listAppReviews, listHandovers, listMeters, listUtilityMonths, type CashHandover, type Meter } from './api'
 import { dailyUse } from './utility'
+import { chLabel, googleTrend } from './AppReviews'
+import { summarize } from './CustomerReviews'
 
 const SRCS: [string, string][] = [['cash', 'Tiền mặt'], ['momo', 'MoMo'], ['transfer', 'Chuyển khoản'], ['grab', 'Grab'], ['shopee', 'ShopeeFood'], ['be', 'Be'], ['gsm', 'Xanh SM']]
 const LOOKBACK = 45
@@ -55,6 +57,8 @@ export default function StoreSummary({ range }: { range: Range }) {
 
   const shifts = useAsync(() => (seeSales || seeCash ? listShiftCloses(branchId, shiftFrom, now) : Promise.resolve([] as ShiftClose[])), [branchId, shiftFrom, now])
   const slips = useAsync(() => (seeCash ? listHandovers(branchId) : Promise.resolve([] as CashHandover[])), [branchId])
+  const custs = useAsync(() => (seeReview ? listCustomerReviews(branchId, range.from, to) : Promise.resolve([])), [branchId, range.from, to])
+  const cs = useMemo(() => summarize(custs.data ?? []), [custs.data])
   const reviews = useAsync(() => (seeReview ? listAppReviews(branchId, range.from, to) : Promise.resolve([])), [branchId, range.from, to])
   const meters = useAsync(() => (seeUtility ? listMeters(branchId, addDays(range.from, -40), to) : Promise.resolve([] as Meter[])), [branchId, range.from, to])
   const bills = useAsync(() => (seeUtility ? listUtilityMonths(branchId) : Promise.resolve([])), [branchId])
@@ -110,7 +114,7 @@ export default function StoreSummary({ range }: { range: Range }) {
     }
     const rows = [...by.entries()].map(([ch, v]) => ({ ch, ...v }))
     const sum = rows.reduce((s, r) => ({ good: s.good + r.good, bad: s.bad + r.bad, inc: s.inc + r.inc }), { good: 0, bad: 0, inc: 0 })
-    return { rows, sum, days: new Set(list.map((r) => r.review_date)).size }
+    return { rows, sum, days: new Set(list.map((r) => r.review_date)).size, google: googleTrend(list) }
   }, [reviews.data])
 
   const ut = useMemo(() => {
@@ -176,7 +180,7 @@ export default function StoreSummary({ range }: { range: Range }) {
       )}
 
       {seeReview && (
-        <Card title="Đánh giá food app" more={go('/store/reviews', 'review')}>
+        <Card title="Đánh giá food app & Google" more={go('/store/reviews', 'review')}>
           {state(reviews) ?? (!rv.rows.length ? <p className="mem-caption">Chưa ghi đánh giá nào trong khoảng này.</p> : (
             <>
               <Kpis items={[
@@ -184,11 +188,32 @@ export default function StoreSummary({ range }: { range: Range }) {
                 ['Từ 3 sao trở xuống', num(rv.sum.bad), undefined, rv.sum.bad > 0],
                 ['Sự cố', num(rv.sum.inc), undefined, rv.sum.inc > 0],
                 ['Ngày đã ghi', num(rv.days)],
+                ...(rv.google?.rating != null ? [['Điểm Google', `${rv.google.rating.toFixed(1).replace('.', ',')} ★`, rv.google.total != null ? `${num(rv.google.total)} đánh giá${rv.google.added ? ` (+${num(rv.google.added)})` : ''}` : undefined] as [string, string, string | undefined]] : []),
               ]} />
               <div className="table-wrap"><table className="tbl keep cf-tbl cf-center ss-tbl">
                 <thead><tr><th>Kênh</th><th>Tốt</th><th>Từ 3 sao trở xuống</th><th>Sự cố</th></tr></thead>
                 <tbody>{rv.rows.map((r) => (
-                  <tr key={r.ch}><td>{r.ch}</td><td className="num">{num(r.good)}</td><td className={`num ${r.bad ? 'cf-bad' : ''}`}>{num(r.bad)}</td><td className={`num ${r.inc ? 'cf-bad' : ''}`}>{num(r.inc)}</td></tr>
+                  <tr key={r.ch}><td>{chLabel(r.ch)}</td><td className="num">{num(r.good)}</td><td className={`num ${r.bad ? 'cf-bad' : ''}`}>{num(r.bad)}</td><td className={`num ${r.inc ? 'cf-bad' : ''}`}>{num(r.inc)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            </>
+          ))}
+        </Card>
+      )}
+
+      {seeReview && (
+        <Card title="Vấn đề từ đánh giá khách" more={go('/store/reviews', 'customer')}>
+          {state(custs) ?? (!cs.total ? <p className="mem-caption">Chưa ghi đánh giá khách nào trong khoảng này.</p> : (
+            <>
+              <Kpis items={[
+                ['Đánh giá đã ghi', num(cs.total), `TB ${cs.avg.toFixed(1).replace('.', ',')} ★`],
+                ['Chưa tốt (≤ 3 sao)', num(cs.bad), cs.total ? `${Math.round((cs.bad / cs.total) * 100)}%` : undefined, cs.bad > 0],
+                ['Bị chê nhiều nhất', cs.worst ? cs.worst.label : '—', cs.worst ? `${cs.worst.count} đánh giá` : undefined],
+              ]} />
+              <div className="table-wrap"><table className="tbl keep cf-tbl cf-center ss-tbl">
+                <thead><tr><th>Nhóm</th><th>Bị chê</th><th>Vấn đề hay gặp</th></tr></thead>
+                <tbody>{cs.byGroup.map((g) => (
+                  <tr key={g.key}><td>{g.label}</td><td className={`num ${g.count ? 'cf-bad' : ''}`}>{num(g.count)}</td><td>{g.top.map(([i, n]) => `${i} (${n})`).join(' · ') || '—'}</td></tr>
                 ))}</tbody>
               </table></div>
             </>
