@@ -10,6 +10,11 @@ Commit mới nhất `e29f523`, chưa push. Chưa commit: 6 dòng comment TODO(ha
 - `src/modules/store/StoreHub.tsx:76` — Kiểm hàng mới có khung trống. Tiếp: xin mẫu phiếu, dựng form và migration.
 - `src/modules/finance/PnL.tsx:13` — P&L theo khung mới. Tiếp: chờ đủ chi phí và đối soát xong.
 
+## Mới thêm (15/12/2026), cần chủ chạy migration 0039
+- Công nợ NCC: hạn trả, mức ưu tiên theo NCC; cột Quá hạn / Đến hạn 7 ngày ở tab "Còn nợ"; tab mới "Lịch trả" chia tiền theo tuần; Tổng nợ lấy số quá hạn, đến hạn 30 ngày của NCC. Logic `src/modules/payables/aging.ts`.
+- Tuổi nợ là ƯỚC TÍNH (file Inventory không có từng hóa đơn): trả nợ cũ trước, hàng nhập đều trong kỳ. Cần ngày đầu kỳ của file (tự đọc từ đầu file, sửa được).
+- Chưa chạy `0039_payable_terms.sql`: vẫn xem được (hạn mặc định 30 ngày), nhưng không lưu được hạn riêng và ngày đầu kỳ.
+
 ## Đã xong và chạy được
 Kiểm chứng chung: `tsc --noEmit` không lỗi (12/12). Việc này chỉ chứng minh biên dịch được; chạy thực tế từng mục dưới đây (cần xác nhận).
 - Sổ thu chi, danh mục có mã, tự phân loại: `4184bca`, `911bd84`
