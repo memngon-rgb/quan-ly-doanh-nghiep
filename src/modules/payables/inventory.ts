@@ -1,6 +1,7 @@
 import { loadTable, saveTable, uid } from '../../core/demo'
 import type { Cell } from '../../core/excel'
 import { isDemo, sb } from '../../core/supabase'
+import { DEFAULT_CODE, type Priority, type Term } from './aging'
 import { plain, type PayOrder } from './logic'
 
 export interface IvtRow {
@@ -12,7 +13,7 @@ export interface IvtRow {
   payments: number
   closing: number
 }
-export type IvtBalance = IvtRow & { id: string; as_of: string }
+export type IvtBalance = IvtRow & { id: string; as_of: string; period_from?: string | null }
 export interface IvtLink { partner_id: string; code: string }
 
 const toNumber = (v: Cell) => (typeof v === 'number' ? Math.round(v) : Number(String(v ?? '').replace(/[^\d-]/g, '')) || 0)
@@ -43,6 +44,17 @@ export function parseInventory(table: Cell[][]): IvtRow[] {
   return [...out.values()]
 }
 
+const isoOf = (d: string, m: string, y: string) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`
+
+/** Kỳ báo cáo ghi ở phần đầu file, vd "Từ ngày 01/11/2026 đến ngày 30/11/2026". Không thấy thì trả về null. */
+export function parsePeriod(table: Cell[][]): { from: string; to: string } | null {
+  const text = table.slice(0, 15).map((r) => r.map((c) => plain(c)).join(' ')).join(' ')
+  const m = text.match(/TU( NGAY)?:?\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\s*(DEN|-|~)( NGAY)?:?\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/)
+  if (!m) return null
+  const from = isoOf(m[2], m[3], m[4]), to = isoOf(m[7], m[8], m[9])
+  return from <= to ? { from, to } : null
+}
+
 const missing = (e: { code?: string } | null) => e?.code === '42P01' || e?.code === 'PGRST205'
 
 /** Lần nhập mới nhất. Trả về null khi chưa chạy migration 0027. */
@@ -59,21 +71,68 @@ export async function latestBalances(): Promise<IvtBalance[] | null> {
   if (!asOf) return []
   const { data, error } = await sb().from('pay_ivt_balances').select('*').eq('as_of', asOf).limit(1000)
   if (error) throw error
-  return (data as IvtBalance[]).map((x) => ({ ...x, opening: Number(x.opening), purchases: Number(x.purchases), returns: Number(x.returns), payments: Number(x.payments), closing: Number(x.closing) }))
+  return (data as IvtBalance[]).map((x) => ({ ...x, period_from: x.period_from ?? null, opening: Number(x.opening), purchases: Number(x.purchases), returns: Number(x.returns), payments: Number(x.payments), closing: Number(x.closing) }))
 }
 
 export const totalDebt = (rows: IvtBalance[]) => rows.reduce((s, r) => s + Math.max(0, r.closing), 0)
 
-/** Lưu một lần chốt số. Nhập lại cùng ngày thì thay số cũ của ngày đó. */
-export async function saveBalances(asOf: string, rows: IvtRow[]): Promise<void> {
+const noColumn = (e: { code?: string } | null) => e?.code === 'PGRST204' || e?.code === '42703'
+const NEED_0039 = 'Hãy chạy file 0039_payable_terms.sql trong Supabase rồi thử lại.'
+
+/** Lưu một lần chốt số. Nhập lại cùng ngày thì thay số cũ của ngày đó. periodFrom: ngày đầu kỳ của file (để tính tuổi nợ). */
+export async function saveBalances(asOf: string, rows: IvtRow[], periodFrom: string | null = null): Promise<void> {
   if (isDemo) {
     const keep = loadTable<IvtBalance>('pay_ivt_balances', () => []).filter((x) => x.as_of !== asOf)
-    saveTable('pay_ivt_balances', [...keep, ...rows.map((r) => ({ ...r, id: uid(), as_of: asOf }))])
+    saveTable('pay_ivt_balances', [...keep, ...rows.map((r) => ({ ...r, id: uid(), as_of: asOf, period_from: periodFrom }))])
     return
   }
   const del = await sb().from('pay_ivt_balances').delete().eq('as_of', asOf)
   if (del.error) throw del.error
-  const { error } = await sb().from('pay_ivt_balances').insert(rows.map((r) => ({ ...r, as_of: asOf })))
+  let res = await sb().from('pay_ivt_balances').insert(rows.map((r) => ({ ...r, as_of: asOf, ...(periodFrom ? { period_from: periodFrom } : {}) })))
+  // Chưa chạy 0039 thì vẫn lưu được số, chỉ thiếu ngày đầu kỳ
+  if (periodFrom && noColumn(res.error)) res = await sb().from('pay_ivt_balances').insert(rows.map((r) => ({ ...r, as_of: asOf })))
+  if (res.error) throw res.error
+}
+
+/** Sửa ngày đầu kỳ của một lần chốt số */
+export async function setPeriodFrom(asOf: string, periodFrom: string): Promise<void> {
+  if (isDemo) {
+    saveTable('pay_ivt_balances', loadTable<IvtBalance>('pay_ivt_balances', () => []).map((x) => (x.as_of === asOf ? { ...x, period_from: periodFrom } : x)))
+    return
+  }
+  const { error } = await sb().from('pay_ivt_balances').update({ period_from: periodFrom }).eq('as_of', asOf)
+  if (noColumn(error)) throw new Error(NEED_0039)
+  if (error) throw error
+}
+
+/** Hạn trả và mức ưu tiên theo mã NCC Inventory. Chưa chạy 0039 thì trả về rỗng (dùng hạn mặc định). */
+export async function listTerms(): Promise<Term[]> {
+  if (isDemo) return loadTable<Term>('pay_ivt_terms', () => [])
+  const { data, error } = await sb().from('pay_ivt_terms').select('code, term_days, priority, note').limit(2000)
+  if (missing(error)) return []
+  if (error) throw error
+  return (data as Term[]).map((t) => ({ ...t, term_days: Number(t.term_days), priority: Number(t.priority) as Priority }))
+}
+
+export async function saveTerm(t: Term): Promise<void> {
+  const row = { code: t.code, term_days: Math.max(0, Math.round(t.term_days)), priority: t.priority, note: t.note ?? '' }
+  if (isDemo) {
+    saveTable('pay_ivt_terms', [...loadTable<Term>('pay_ivt_terms', () => []).filter((x) => x.code !== t.code), row])
+    return
+  }
+  const { error } = await sb().from('pay_ivt_terms').upsert(row, { onConflict: 'code' })
+  if (missing(error)) throw new Error(NEED_0039)
+  if (error) throw error
+}
+
+/** Bỏ hạn riêng, quay về hạn mặc định */
+export async function deleteTerm(code: string): Promise<void> {
+  if (code === DEFAULT_CODE) return
+  if (isDemo) {
+    saveTable('pay_ivt_terms', loadTable<Term>('pay_ivt_terms', () => []).filter((x) => x.code !== code))
+    return
+  }
+  const { error } = await sb().from('pay_ivt_terms').delete().eq('code', code)
   if (error) throw error
 }
 

@@ -6,8 +6,9 @@ import { IconPlus } from '../../core/icons'
 import { Empty, ErrorBox, Loading, Modal, MoneyInput, PageHead, errText, useAsync, useToast } from '../../core/ui'
 import { listTx } from '../finance/api'
 import type { Tx } from '../finance/types'
-import { listOrders } from '../payables/api'
-import { latestBalances, totalDebt } from '../payables/inventory'
+import { listAccounts, listOrders } from '../payables/api'
+import { agingRows, dueBy, overdue } from '../payables/aging'
+import { latestBalances, listLinks, listTerms, totalDebt } from '../payables/inventory'
 import { addEntry, deleteEntry, listDebts, listEntries, saveDebt } from './api'
 import { ENTRY_LABEL, GROUP_LABEL, SCHEDULE_LABEL, buildRow } from './logic'
 import type { Debt, DebtGroup, DebtRow, EntryKind, Schedule } from './logic'
@@ -23,10 +24,22 @@ export default function Debts() {
     // Người không xem được Công nợ NCC hoặc Sổ thu chi thì bỏ qua phần đó
     let pending = 0, pendingCount = 0
     let txs: Tx[] = []
-    try { const o = (await listOrders()).filter((x) => x.status === 'pending'); pending = o.reduce((s, x) => s + Number(x.amount), 0); pendingCount = o.length } catch { pendingCount = -1 }
+    let orders: Awaited<ReturnType<typeof listOrders>> = []
+    try { orders = await listOrders(); const o = orders.filter((x) => x.status === 'pending'); pending = o.reduce((s, x) => s + Number(x.amount), 0); pendingCount = o.length } catch { pendingCount = -1 }
     try { txs = (await listTx('', addDays(today(), -120), today())).filter((t) => t.type === 'expense') } catch { txs = [] }
-    let ivt: { total: number; asOf: string } | null = null
-    try { const b = await latestBalances(); if (b?.length) ivt = { total: totalDebt(b), asOf: b[0].as_of } } catch { ivt = null }
+    let ivt: { total: number; asOf: string; overdue: number; due30: number } | null = null
+    try {
+      const b = await latestBalances()
+      if (b?.length) {
+        // Quá hạn và đến hạn 30 ngày ước tính theo hạn trả từng NCC (xem payables/aging.ts)
+        const [terms, links, accounts] = await Promise.all([listTerms(), listLinks().catch(() => []), listAccounts().catch(() => [])])
+        const rows = agingRows(b, terms, links, accounts, orders)
+        const t = today()
+        const od = rows.reduce((s, a) => s + overdue(a, t).amount, 0)
+        const total = rows.reduce((s, a) => s + a.now, 0)
+        ivt = { total: rows.length ? total : totalDebt(b), asOf: b[0].as_of, overdue: od, due30: rows.reduce((s, a) => s + dueBy(a, addDays(t, 30)), 0) - od }
+      }
+    } catch { ivt = null }
     return { debts, entries, pending, pendingCount, txs, ivt }
   }, [])
 
@@ -34,7 +47,7 @@ export default function Debts() {
     const ivt = d.data!.ivt
     const row = buildRow(x, d.data!.entries, today())
     // Khoản nợ hàng hóa theo Inventory: lấy số của lần nhập mới nhất thay cho số ghi tay
-    return x.source === 'inventory' && ivt ? { ...row, balance: ivt.total, hasData: true, debt: { ...x, note: `Theo Inventory, chốt ${vnDate(ivt.asOf)}` } } : row
+    return x.source === 'inventory' && ivt ? { ...row, balance: ivt.total, overdue: ivt.overdue, due30: ivt.due30, hasData: true, debt: { ...x, note: `Theo Inventory, chốt ${vnDate(ivt.asOf)}` } } : row
   }) : []), [d.data])
   const total = (f: (r: DebtRow) => number) => rows.reduce((s, r) => s + f(r), 0)
   const current = rows.find((r) => r.debt.id === openId) ?? null
