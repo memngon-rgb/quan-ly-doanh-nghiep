@@ -28,6 +28,10 @@ export interface PayOrder {
   paid_date: string | null
   paid_tx_id: string | null
   note: string
+  /** eFAST báo đã phê duyệt (đọc từ mail), chờ tiền đi */
+  approved_at?: string | null
+  /** manual: dán tay; efast-mail: tạo từ mail eFAST */
+  source?: string
 }
 export type NewOrder = Omit<PayOrder, 'id' | 'status' | 'paid_date' | 'paid_tx_id'>
 

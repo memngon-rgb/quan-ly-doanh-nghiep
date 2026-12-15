@@ -52,7 +52,7 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
     const partner = acctPartner.get(o.account_no)
     // Chưa đặt tên: tự nhận ra khoản vận hành (lương, thuê nhà, thuê xe, tạm ứng) theo nội dung lệnh
     const guess = partner ? null : guessKind([o.note])
-    return { o, partner, virtual: false, kind: partner?.kind ?? guess!.kind, sub: partner?.sub_kind || guess?.sub || '', key: partner?.id ?? `acct:${o.account_no}`, name: partner?.name ?? o.supplier_raw, age: ageDays(o, t0), match: matches.get(o.id) }
+    return { o, partner, virtual: false, kind: partner?.kind ?? guess!.kind, sub: partner?.sub_kind || guess?.sub || '', key: partner?.id ?? (o.account_no ? `acct:${o.account_no}` : `raw:${plain(o.supplier_raw)}`), name: partner?.name ?? o.supplier_raw, age: ageDays(o, t0), match: matches.get(o.id) }
   }), [data.orders, acctPartner, matches, t0])
 
   // Hai mục tách riêng: Công nợ NCC (hàng hóa) và Chi phí vận hành (lương, thuê nhà, vận chuyển, tạm ứng)
@@ -291,6 +291,7 @@ export default function DebtTab({ data, reload, canEdit, goPartners, scope }: { 
                                     const tx = r.o.paid_tx_id ? txById.get(r.o.paid_tx_id) : undefined
                                     return <div className="mem-caption">Đã chi {r.o.paid_date ? `ngày ${vnDate(r.o.paid_date)}` : ''}{bankRef(tx?.note) ? ` · mã GD ${bankRef(tx?.note)}` : tx ? ' · khớp khoản chi trong sổ' : ' · đánh dấu thủ công'}</div>
                                   })()}
+                                  {r.o.status === 'pending' && r.o.approved_at && <div className="mem-caption">Đã duyệt trên eFAST {vnDate(new Date(Date.parse(r.o.approved_at) + 7 * 3600_000).toISOString().slice(0, 10))}, chờ tiền đi</div>}
                                   {r.o.status === 'pending' && r.match && <div className="mem-caption">Có vẻ đã chi ngày {vnDate(r.match.tx_date)}</div>}</td>
                                 {canEdit && (
                                   <td style={{ whiteSpace: 'nowrap' }}>
