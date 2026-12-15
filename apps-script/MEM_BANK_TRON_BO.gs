@@ -210,8 +210,9 @@ function memBANK_xuLy_(thu) {
     // Lượt trước có thể đã tạo rồi mà chưa kịp đánh dấu: dò theo khoá chống trùng trước khi tạo
     var keys = taoMoi.map(function (r) { return r.external_key; });
     var co = {};
-    for (var i = 0; i < keys.length; i += 100) {
-      memBANK_get_('fin_transactions?select=id,external_key&external_key=in.(' + keys.slice(i, i + 100).map(function (k) { return '"' + k + '"'; }).join(',') + ')')
+    for (var i = 0; i < keys.length; i += 50) {
+      // UrlFetchApp từ chối URL có ký tự | hoặc " chưa mã hoá ("Invalid argument") → mã hoá từng khoá
+      memBANK_get_('fin_transactions?select=id,external_key&external_key=in.(' + keys.slice(i, i + 50).map(encodeURIComponent).join(',') + ')')
         .forEach(function (r) { co[r.external_key] = r.id; });
     }
     var can = taoMoi.filter(function (r) { return !co[r.external_key]; });
