@@ -192,7 +192,11 @@ var MemBank = (() => {
   }
   var dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
   var alnum = (s) => plain(s).replace(/[^A-Z0-9]/g, "");
-  var body = (s) => plain(String(s != null ? s : "").split(" | ")[0]).replace(/^(CT (DI|DEN):\S+|SO GD( GOC)?:\s*\S+|(\d{3}[A-Z0-9]{13}\s+)+)\s*/, "").trim();
+  var body = (s) => {
+    const t = String(s != null ? s : "").split(" | ")[0];
+    if (t.trim() === "null") return "";
+    return plain(t).replace(/;\s*THOI GIAN GD:.*$/, "").replace(/^(CT (DI|DEN):\S+|SO GD( GOC)?:\s*\S+|(\d{3}[A-Z0-9]{13}\s+)+)\s*/, "").trim();
+  };
   function sameText(a, b) {
     const x = body(a), y = body(b);
     if (!x || !y) return false;
@@ -259,6 +263,7 @@ var MemBank = (() => {
     return m ? m[1].trim() : "";
   }
   function planOrders(opts) {
+    var _a;
     const plan = { create: [], update: [], done: [] };
     const orders = opts.orders.map((o) => ({ ...o }));
     const touch = (o, patch) => {
@@ -319,7 +324,10 @@ var MemBank = (() => {
       const txId = opts.txOfMail.get(d.msg_id);
       if (usedTx.has(txId)) continue;
       const date = vnDate(d.tx_time);
-      const o = open.find((x) => x.status === "pending" && x.amount === -d.amount && body(x.note) !== "" && body(x.note) === body(d.remarks) && (!x.order_date || date >= x.order_date));
+      const o = open.filter((x) => x.status === "pending" && x.amount === -d.amount && body(x.note) !== "" && body(x.note) === body(d.remarks) && (!x.order_date || date >= x.order_date)).sort((a, b) => {
+        var _a2, _b;
+        return Number(!!b.approved_at) - Number(!!a.approved_at) || ((_a2 = b.order_date) != null ? _a2 : "").localeCompare((_b = a.order_date) != null ? _b : "");
+      })[0];
       if (!o) continue;
       usedTx.add(txId);
       const patch = { status: "paid", paid_date: date, paid_tx_id: txId };
@@ -328,10 +336,63 @@ var MemBank = (() => {
       if ("id" in o) touch(o, patch);
       else Object.assign(o, patch);
     }
+    const pay = (o, ds) => {
+      ds.forEach((d) => usedTx.add(opts.txOfMail.get(d.msg_id)));
+      const patch = { status: "paid", paid_date: vnDate(ds[0].tx_time), paid_tx_id: opts.txOfMail.get(ds[0].msg_id) };
+      if (ds.length === 1 && !o.account_no && ds[0].counter_account) patch.account_no = ds[0].counter_account;
+      if (ds.length === 1 && !o.supplier_raw && ds[0].counter_name) patch.supplier_raw = ds[0].counter_name;
+      if ("id" in o) touch(o, patch);
+      else Object.assign(o, patch);
+    };
+    const free = () => debits.filter((d) => !usedTx.has(opts.txOfMail.get(d.msg_id)));
+    const inWindow = (o, d) => {
+      if (!o.order_date) return false;
+      const k = dayDiff(vnDate(d.tx_time), o.order_date);
+      return k >= 0 && k <= 7;
+    };
+    const blank = open.filter((o) => o.status === "pending" && body(o.note) === "");
+    for (const o of blank) {
+      if (o.status !== "pending") continue;
+      const groups = /* @__PURE__ */ new Map();
+      free().filter((d) => inWindow(o, d)).forEach((d) => {
+        var _a2;
+        const k = d.tx_time.slice(0, 19);
+        groups.set(k, [...(_a2 = groups.get(k)) != null ? _a2 : [], d]);
+      });
+      const g = [...groups.values()].filter((ds2) => ds2.length > 1 && -ds2.reduce((t, d) => t + d.amount, 0) === o.amount);
+      if (g.length === 1) {
+        pay(o, g[0]);
+        continue;
+      }
+      const ds = free().filter((d) => -d.amount === o.amount && inWindow(o, d));
+      const rivals = blank.filter((x) => x.status === "pending" && x.amount === o.amount);
+      if (ds.length === 1 && rivals.length === 1) pay(o, ds);
+    }
+    const han = vnDate(new Date(((_a = opts.now) != null ? _a : Date.now()) - 3 * 864e5).toISOString());
+    plan.create = plan.create.filter((o) => {
+      var _a2;
+      return o.status === "paid" || o.approved_at || ((_a2 = o.order_date) != null ? _a2 : "") >= han;
+    });
+    orders.filter((o) => {
+      var _a2;
+      return o.source === "efast-mail" && o.status === "pending" && !o.approved_at && ((_a2 = o.order_date) != null ? _a2 : "") < han;
+    }).forEach((o) => touch(o, { status: "cancelled" }));
     return plan;
   }
   function balanceGaps(mails) {
     const xs = mails.filter((m) => m.kind === "balance" && m.tx_time && m.balance != null).sort((a, b) => a.tx_time.localeCompare(b.tx_time) || a.mail_at.localeCompare(b.mail_at));
+    for (let i = 1; i < xs.length; i++) {
+      const t = xs[i].tx_time;
+      let j = i;
+      while (j + 1 < xs.length && xs[j + 1].tx_time === t) j++;
+      if (j === i) continue;
+      for (let k = i; k <= j; k++) {
+        const want = xs[k - 1].balance;
+        const n = xs.slice(k, j + 1).findIndex((x) => want + x.amount === x.balance);
+        if (n > 0) [xs[k], xs[k + n]] = [xs[k + n], xs[k]];
+      }
+      i = j;
+    }
     const out = [];
     for (let i = 1; i < xs.length; i++) {
       const exp = xs[i - 1].balance + xs[i].amount;

@@ -69,7 +69,13 @@ const alnum = (s: unknown) => plain(s).replace(/[^A-Z0-9]/g, '')
  * Phần chữ của nội dung để so: bỏ mã ngân hàng ở đầu ("CT DI:940K…", "So GD: 940A…", "940C… 6336ICB…")
  * và ghi chú người dùng thêm sau dấu " | " trên web.
  */
-const body = (s: unknown) => plain(String(s ?? '').split(' | ')[0]).replace(/^(CT (DI|DEN):\S+|SO GD( GOC)?:\s*\S+|(\d{3}[A-Z0-9]{13}\s+)+)\s*/, '').trim()
+const body = (s: unknown) => {
+  const t = String(s ?? '').split(' | ')[0]
+  if (t.trim() === 'null') return '' // mail lệnh thanh toán hoá đơn ghi chữ "null"
+  return plain(t)
+    .replace(/;\s*THOI GIAN GD:.*$/, '') // đuôi sao kê dán tay: "; thoi gian GD:02/12/2026 23:49:22"
+    .replace(/^(CT (DI|DEN):\S+|SO GD( GOC)?:\s*\S+|(\d{3}[A-Z0-9]{13}\s+)+)\s*/, '').trim()
+}
 
 /** Hai nội dung cùng một giao dịch: trùng nhau, hoặc đoạn đầu (25 ký tự) của bên này nằm trong bên kia */
 function sameText(a: string, b: string): boolean {
@@ -167,6 +173,8 @@ export function planOrders(opts: {
   accounts: PartnerAccount[]
   /** msg_id → id dòng thu chi của mail biến động (đã ghép hoặc vừa tạo) */
   txOfMail: Map<string, string>
+  /** mốc "bây giờ" (ms) để bỏ lệnh chờ duyệt quá hạn; mặc định Date.now() */
+  now?: number
 }): OrderPlan {
   const plan: OrderPlan = { create: [], update: [], done: [] }
   const orders = opts.orders.map((o) => ({ ...o }))
@@ -222,7 +230,10 @@ export function planOrders(opts: {
     const txId = opts.txOfMail.get(d.msg_id)!
     if (usedTx.has(txId)) continue
     const date = vnDate(d.tx_time!)
-    const o = open.find((x) => x.status === 'pending' && x.amount === -d.amount && body(x.note) !== '' && body(x.note) === body(d.remarks) && (!x.order_date || date >= x.order_date))
+    // Nhiều lệnh cùng nội dung (đi lại lệnh): ưu tiên lệnh đã duyệt, rồi lệnh mới nhất
+    const o = open
+      .filter((x) => x.status === 'pending' && x.amount === -d.amount && body(x.note) !== '' && body(x.note) === body(d.remarks) && (!x.order_date || date >= x.order_date))
+      .sort((a, b) => Number(!!b.approved_at) - Number(!!a.approved_at) || (b.order_date ?? '').localeCompare(a.order_date ?? ''))[0]
     if (!o) continue
     usedTx.add(txId)
     const patch: Partial<OrderLite> = { status: 'paid', paid_date: date, paid_tx_id: txId }
@@ -231,6 +242,46 @@ export function planOrders(opts: {
     if ('id' in o) touch(o as OrderLite, patch)
     else Object.assign(o, patch) // lệnh vừa tạo trong lượt này: ghi luôn trạng thái đã chi
   }
+
+  // Lệnh không có nội dung (chi lương theo tệp "F…", thanh toán hoá đơn): ghép theo số tiền
+  const pay = (o: OrderLite | Omit<OrderLite, 'id'>, ds: MailRow[]) => {
+    ds.forEach((d) => usedTx.add(opts.txOfMail.get(d.msg_id)!))
+    const patch: Partial<OrderLite> = { status: 'paid', paid_date: vnDate(ds[0].tx_time!), paid_tx_id: opts.txOfMail.get(ds[0].msg_id)! }
+    if (ds.length === 1 && !o.account_no && ds[0].counter_account) patch.account_no = ds[0].counter_account
+    if (ds.length === 1 && !o.supplier_raw && ds[0].counter_name) patch.supplier_raw = ds[0].counter_name
+    if ('id' in o) touch(o as OrderLite, patch)
+    else Object.assign(o, patch)
+  }
+  const free = () => debits.filter((d) => !usedTx.has(opts.txOfMail.get(d.msg_id)!))
+  const inWindow = (o: { order_date: string | null }, d: MailRow) => {
+    if (!o.order_date) return false
+    const k = dayDiff(vnDate(d.tx_time!), o.order_date)
+    return k >= 0 && k <= 7
+  }
+  const blank = open.filter((o) => o.status === 'pending' && body(o.note) === '')
+  for (const o of blank) {
+    if (o.status !== 'pending') continue
+    // a) tệp chi lương: một chùm mail trừ tiền cùng giây, tổng đúng bằng số tiền lệnh
+    const groups = new Map<string, MailRow[]>()
+    free().filter((d) => inWindow(o, d)).forEach((d) => {
+      const k = d.tx_time!.slice(0, 19)
+      groups.set(k, [...(groups.get(k) ?? []), d])
+    })
+    const g = [...groups.values()].filter((ds) => ds.length > 1 && -ds.reduce((t, d) => t + d.amount, 0) === o.amount)
+    if (g.length === 1) { pay(o, g[0]); continue }
+    // b) một khoản trừ đúng số tiền, duy nhất cả hai phía (không đoán khi có nhiều ứng viên)
+    const ds = free().filter((d) => -d.amount === o.amount && inWindow(o, d))
+    const rivals = blank.filter((x) => x.status === 'pending' && x.amount === o.amount)
+    if (ds.length === 1 && rivals.length === 1) pay(o, ds)
+  }
+
+  // Mail chờ duyệt đã quá 3 ngày mà không được duyệt, không thấy tiền đi: coi như huỷ trên eFAST, không tạo lệnh
+  const han = vnDate(new Date((opts.now ?? Date.now()) - 3 * 86_400_000).toISOString())
+  plan.create = plan.create.filter((o) => o.status === 'paid' || o.approved_at || (o.order_date ?? '') >= han)
+  // Lệnh do mail tạo trước đây mà quá hạn vẫn chưa duyệt, chưa có tiền đi: đánh dấu huỷ để không treo "chờ chi"
+  orders
+    .filter((o) => o.source === 'efast-mail' && o.status === 'pending' && !o.approved_at && (o.order_date ?? '') < han)
+    .forEach((o) => touch(o, { status: 'cancelled' }))
   return plan
 }
 
@@ -241,6 +292,19 @@ export function planOrders(opts: {
 export function balanceGaps(mails: MailRow[]): { msg_id: string; tx_time: string; expected: number; got: number }[] {
   const xs = mails.filter((m) => m.kind === 'balance' && m.tx_time && m.balance != null)
     .sort((a, b) => a.tx_time!.localeCompare(b.tx_time!) || a.mail_at.localeCompare(b.mail_at))
+  // Nhiều mail cùng một giây (chi lương theo tệp) không có thứ tự chắc chắn: xếp lại theo chuỗi số dư
+  for (let i = 1; i < xs.length; i++) {
+    const t = xs[i].tx_time
+    let j = i
+    while (j + 1 < xs.length && xs[j + 1].tx_time === t) j++
+    if (j === i) continue
+    for (let k = i; k <= j; k++) {
+      const want = xs[k - 1].balance!
+      const n = xs.slice(k, j + 1).findIndex((x) => want + x.amount === x.balance)
+      if (n > 0) [xs[k], xs[k + n]] = [xs[k + n], xs[k]]
+    }
+    i = j
+  }
   const out: { msg_id: string; tx_time: string; expected: number; got: number }[] = []
   for (let i = 1; i < xs.length; i++) {
     const exp = xs[i - 1].balance! + xs[i].amount
