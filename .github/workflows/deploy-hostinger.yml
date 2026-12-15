@@ -1,9 +1,9 @@
-# Tự động build và đưa web lên Hostinger mỗi khi bạn đẩy code lên nhánh main.
-# Cần tạo 6 "Secrets" ở GitHub: Settings > Secrets and variables > Actions (xem README).
+# Build và đưa web lên Hostinger. Đang TẮT tự chạy vì web chạy trên Vercel và chưa khai báo Secrets FTP.
+# Muốn dùng Hostinger: tạo 6 "Secrets" ở GitHub: Settings > Secrets and variables > Actions (xem README),
+# rồi thêm lại 2 dòng dưới "on:":   push:  /  branches: [main]
+# Chạy tay: tab Actions > Deploy lên Hostinger > Run workflow.
 name: Deploy lên Hostinger
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
