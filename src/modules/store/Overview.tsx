@@ -8,6 +8,7 @@ import { addDays, money, num, today, vnDate } from '../../core/format'
 import { Empty, ErrorBox, Loading, Modal, PageHead, errText, useAsync, useToast } from '../../core/ui'
 import { listActuals, listPayments, listTx } from '../finance/api'
 import { SRC_LABEL, expectedPos, type Src } from '../finance/reconLogic'
+import { chLabel } from './AppReviews'
 import { addIssue, listAppReviews, listOpenIssues, listShiftReports, resolveIssue, type StoreIssue } from './api'
 import { isStore } from './PhotoBits'
 
@@ -129,12 +130,12 @@ function OpenWork() {
 
       <div className="mem-card stack">
         <div className="spread">
-          <div className="section-title">Đánh giá xấu, sự cố food app {reviews.data ? `(${reviews.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: 'review' } })}>Mở Đánh giá food app</button>
+          <div className="section-title">Đánh giá xấu, sự cố food app & Google {reviews.data ? `(${reviews.data.length})` : ''}</div>
+          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: 'review' } })}>Mở Đánh giá food app & Google</button>
         </div>
         {reviews.loading ? <Loading /> : reviews.error ? <ErrorBox error={reviews.error} retry={reviews.reload} /> : !reviews.data?.length ? <Empty title="Không có đánh giá xấu hay sự cố 14 ngày qua" /> : reviews.data.map((r) => (
           <div key={r.id} className="list-item">
-            <div><b>{name.get(r.branch_id) ?? '—'}</b> · {vnDate(r.review_date)} · {r.channel}
+            <div><b>{name.get(r.branch_id) ?? '—'}</b> · {vnDate(r.review_date)} · {chLabel(r.channel)}
               <div className="mem-caption">{r.bad_count > 0 ? `${r.bad_count} đánh giá từ 3 sao trở xuống` : ''}{r.incident ? ` · ${r.incident}` : ''}</div>
               {r.note && <div>{r.note}</div>}</div>
           </div>

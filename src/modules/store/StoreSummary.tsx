@@ -8,6 +8,7 @@ import { listShiftCloses } from '../finance/api'
 import type { ShiftClose, ShiftLine, SlipSales } from '../finance/types'
 import { listAppReviews, listHandovers, listMeters, listUtilityMonths, type CashHandover, type Meter } from './api'
 import { dailyUse } from './utility'
+import { chLabel, googleTrend } from './AppReviews'
 
 const SRCS: [string, string][] = [['cash', 'Tiền mặt'], ['momo', 'MoMo'], ['transfer', 'Chuyển khoản'], ['grab', 'Grab'], ['shopee', 'ShopeeFood'], ['be', 'Be'], ['gsm', 'Xanh SM']]
 const LOOKBACK = 45
@@ -110,7 +111,7 @@ export default function StoreSummary({ range }: { range: Range }) {
     }
     const rows = [...by.entries()].map(([ch, v]) => ({ ch, ...v }))
     const sum = rows.reduce((s, r) => ({ good: s.good + r.good, bad: s.bad + r.bad, inc: s.inc + r.inc }), { good: 0, bad: 0, inc: 0 })
-    return { rows, sum, days: new Set(list.map((r) => r.review_date)).size }
+    return { rows, sum, days: new Set(list.map((r) => r.review_date)).size, google: googleTrend(list) }
   }, [reviews.data])
 
   const ut = useMemo(() => {
@@ -176,7 +177,7 @@ export default function StoreSummary({ range }: { range: Range }) {
       )}
 
       {seeReview && (
-        <Card title="Đánh giá food app" more={go('/store/reviews', 'review')}>
+        <Card title="Đánh giá food app & Google" more={go('/store/reviews', 'review')}>
           {state(reviews) ?? (!rv.rows.length ? <p className="mem-caption">Chưa ghi đánh giá nào trong khoảng này.</p> : (
             <>
               <Kpis items={[
@@ -184,11 +185,12 @@ export default function StoreSummary({ range }: { range: Range }) {
                 ['Từ 3 sao trở xuống', num(rv.sum.bad), undefined, rv.sum.bad > 0],
                 ['Sự cố', num(rv.sum.inc), undefined, rv.sum.inc > 0],
                 ['Ngày đã ghi', num(rv.days)],
+                ...(rv.google?.rating != null ? [['Điểm Google', `${rv.google.rating.toFixed(1).replace('.', ',')} ★`, rv.google.total != null ? `${num(rv.google.total)} đánh giá${rv.google.added ? ` (+${num(rv.google.added)})` : ''}` : undefined] as [string, string, string | undefined]] : []),
               ]} />
               <div className="table-wrap"><table className="tbl keep cf-tbl cf-center ss-tbl">
                 <thead><tr><th>Kênh</th><th>Tốt</th><th>Từ 3 sao trở xuống</th><th>Sự cố</th></tr></thead>
                 <tbody>{rv.rows.map((r) => (
-                  <tr key={r.ch}><td>{r.ch}</td><td className="num">{num(r.good)}</td><td className={`num ${r.bad ? 'cf-bad' : ''}`}>{num(r.bad)}</td><td className={`num ${r.inc ? 'cf-bad' : ''}`}>{num(r.inc)}</td></tr>
+                  <tr key={r.ch}><td>{chLabel(r.ch)}</td><td className="num">{num(r.good)}</td><td className={`num ${r.bad ? 'cf-bad' : ''}`}>{num(r.bad)}</td><td className={`num ${r.inc ? 'cf-bad' : ''}`}>{num(r.inc)}</td></tr>
                 ))}</tbody>
               </table></div>
             </>

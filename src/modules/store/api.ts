@@ -12,6 +12,8 @@ export interface ShiftReport {
 export interface AppReview {
   id: string; branch_id: string; review_date: string; channel: string
   no_new: boolean; good_count: number; bad_count: number; note: string; incident: string; photos: string[]
+  /** Chỉ kênh Google (gmap): điểm sao và tổng số đánh giá đang hiện trên Google Maps. Migration 0039. */
+  rating?: number | null; total_count?: number | null
 }
 export interface Meter {
   id: string; branch_id: string; read_date: string
@@ -88,8 +90,14 @@ export async function saveAppReviews(rows: Omit<AppReview, 'id'>[]): Promise<voi
     saveTable('store_app_reviews', [...map.values()])
     return
   }
-  const { error } = await sb().from('store_app_reviews').upsert(rows, { onConflict: 'branch_id,review_date,channel' })
-  if (error) throw error
+  // Chỉ gửi rating/total_count khi có nhập, để form vẫn lưu được khi chưa chạy migration 0039.
+  const clean = rows.map(({ rating, total_count, ...r }) => (rating == null && total_count == null ? r : { ...r, rating: rating ?? null, total_count: total_count ?? null }))
+  const has = clean.some((r) => 'rating' in r)
+  const { error } = await sb().from('store_app_reviews').upsert(has ? clean.map((r) => ({ rating: null, total_count: null, ...r })) : clean, { onConflict: 'branch_id,review_date,channel' })
+  if (error) {
+    if (has && /rating|total_count/.test(error.message)) throw new Error('Chưa có cột điểm Google: cần chạy migration 0039_google_rating.sql trong Supabase SQL Editor.')
+    throw error
+  }
 }
 
 /* ---------- Điện nước ---------- */

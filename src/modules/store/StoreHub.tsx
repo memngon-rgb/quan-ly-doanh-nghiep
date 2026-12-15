@@ -31,7 +31,7 @@ export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
   {
     key: 'reviews', title: 'Đánh giá cửa hàng',
     tabs: [
-      { key: 'review', label: 'Đánh giá food app', perm: 'store.review', el: (r) => <AppReviews range={r} /> },
+      { key: 'review', label: 'Đánh giá food app & Google', perm: 'store.review', el: (r) => <AppReviews range={r} /> },
       { key: 'shift', label: 'Báo cáo ca', perm: 'store.shift', el: (r) => <ShiftReports range={r} /> },
     ],
   },
