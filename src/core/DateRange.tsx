@@ -5,19 +5,58 @@ export interface Range { from: string; to: string }
 
 const KEY = 'qltc-range'
 
+/** Dạng lưu: thêm ngày lưu để biết khoảng có đang "tính đến hôm nay" hay không */
+interface Saved extends Range { savedOn?: string }
+
+const isDay = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
+
+/**
+ * Khoảng đã lưu từ hôm trước thì trượt theo ngày, để số liệu mới (D5 về sáng hôm sau) tự hiện:
+ * - Khoảng kết thúc đúng ngày lưu (Hôm nay, 7 ngày, từ đầu tháng đến hôm nay…) → kéo ngày cuối đến hôm nay,
+ *   khoảng đúng 1 ngày thì dời cả hai đầu (Hôm qua cũng dời theo); nếu bắt đầu từ ngày 1 của tháng cũ thì sang ngày 1 tháng mới.
+ * - Bản lưu kiểu cũ (không có ngày lưu) mà ngày cuối nằm trong tháng này nhưng trước hôm nay → kéo đến hôm nay.
+ * - Khoảng chọn hẳn trong quá khứ (vd tháng trước) thì giữ nguyên.
+ */
+export function rollRange(v: Saved, t: string): Range {
+  const { from, to, savedOn } = v
+  if (to >= t) return { from, to }
+  if (!savedOn) return to.slice(0, 7) === t.slice(0, 7) ? { from, to: t } : { from, to }
+  if (savedOn >= t) return { from, to }
+  // "Hôm qua" (xem D5 ngày trước) → luôn là hôm qua của ngày mở
+  if (from === to && to === addDays(savedOn, -1)) { const y = addDays(t, -1); return { from: y, to: y } }
+  if (to < savedOn) return { from, to }
+  if (from === to) return { from: t, to: t }
+  const monthStart = `${savedOn.slice(0, 7)}-01`
+  const newFrom = from === monthStart && t.slice(0, 7) !== savedOn.slice(0, 7) ? `${t.slice(0, 7)}-01` : from
+  return { from: newFrom, to: t }
+}
+
+function loadRange(): Range {
+  const t = today()
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Saved | null
+    if (v && isDay(v.from) && isDay(v.to) && v.from <= v.to) return rollRange(v, t)
+  } catch { /* dùng mặc định */ }
+  return { from: `${t.slice(0, 7)}-01`, to: t }
+}
+
 /** Khoảng ngày đang xem, nhớ lại giữa các trang và các lần mở app. Mặc định: từ đầu tháng đến hôm nay. */
 export function useDateRange(): [Range, (r: Range) => void] {
-  const [range, setRange] = useState<Range>(() => {
-    try {
-      const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Range | null
-      if (v && /^\d{4}-\d{2}-\d{2}$/.test(v.from) && /^\d{4}-\d{2}-\d{2}$/.test(v.to) && v.from <= v.to) return v
-    } catch { /* dùng mặc định */ }
-    return { from: `${today().slice(0, 7)}-01`, to: today() }
-  })
+  const [range, setRange] = useState<Range>(loadRange)
   const set = (r: Range) => {
     setRange(r)
-    try { localStorage.setItem(KEY, JSON.stringify(r)) } catch { /* bỏ qua */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ ...r, savedOn: today() } satisfies Saved)) } catch { /* bỏ qua */ }
   }
+  // Tab để mở qua đêm: quay lại tab thì trượt khoảng theo ngày mới
+  useEffect(() => {
+    const onShow = () => {
+      if (document.visibilityState !== 'visible') return
+      const r = loadRange()
+      setRange((cur) => (cur.from === r.from && cur.to === r.to ? cur : r))
+    }
+    document.addEventListener('visibilitychange', onShow)
+    return () => document.removeEventListener('visibilitychange', onShow)
+  }, [])
   return [range, set]
 }
 
