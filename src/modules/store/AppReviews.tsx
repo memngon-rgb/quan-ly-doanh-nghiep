@@ -15,7 +15,7 @@ export const chLabel = (k: string) => CHANNELS.find((c) => c.key === k)?.label ?
 /** Đánh giá Google chỉ theo dõi ở CN Cửu Long. */
 export const GOOGLE = 'gmap'
 const hasGoogle = (branchName = '') => /cửu long/i.test(branchName)
-const channelsFor = (branchName?: string) => CHANNELS.filter((c) => c.key !== GOOGLE || hasGoogle(branchName))
+export const channelsFor = (branchName?: string) => CHANNELS.filter((c) => c.key !== GOOGLE || hasGoogle(branchName))
 const star = (n: number) => n.toFixed(1).replace('.', ',')
 
 /** Điểm Google mới nhất trong kỳ và tổng số đánh giá tăng so với lần ghi đầu kỳ. */

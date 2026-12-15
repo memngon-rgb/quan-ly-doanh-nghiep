@@ -5,6 +5,7 @@ import { DateRangePicker, useDateRange, type Range } from '../../core/DateRange'
 import { BranchSelect } from '../../core/BranchSelect'
 import { Empty, PageHead } from '../../core/ui'
 import AppReviews from './AppReviews'
+import CustomerReviews from './CustomerReviews'
 import ShiftReports from './ShiftReports'
 import { ActualsPanel } from '../finance/Actuals'
 import ShiftCloseForm from './ShiftClose'
@@ -31,7 +32,8 @@ export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
   {
     key: 'reviews', title: 'Đánh giá cửa hàng',
     tabs: [
-      { key: 'review', label: 'Đánh giá food app & Google', perm: 'store.review', el: (r) => <AppReviews range={r} /> },
+      { key: 'customer', label: 'Đánh giá khách', perm: 'store.review', el: (r) => <CustomerReviews range={r} /> },
+      { key: 'review', label: 'Số đánh giá mỗi ngày', perm: 'store.review', el: (r) => <AppReviews range={r} /> },
       { key: 'shift', label: 'Báo cáo ca', perm: 'store.shift', el: (r) => <ShiftReports range={r} /> },
     ],
   },
@@ -50,7 +52,7 @@ export default function StoreSection({ section }: { section: string }) {
   const [key, setKey] = useState((loc.state as { tab?: string } | null)?.tab ?? '')
   const cur = tabs.find((t) => t.key === key) ?? tabs[0]
   const [range, setRange] = useDateRange()
-  const withRange = cur?.key === 'shift' || cur?.key === 'review'
+  const withRange = cur?.key === 'shift' || cur?.key === 'review' || cur?.key === 'customer'
   return (
     <div className="stack">
       <PageHead title={s.title} controls={<>{withRange && <DateRangePicker value={range} onChange={setRange} />}<BranchSelect /></>} />
