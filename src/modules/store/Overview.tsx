@@ -100,7 +100,7 @@ function OpenWork() {
       <div className="mem-card stack">
         <div className="spread">
           <div className="section-title">Đối soát cần giải trình {recon.data ? `(${recon.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store/sales', { state: { tab: 'close' } })}>Mở Sổ thu ngân</button>
+          <button className="mem-btn" onClick={() => navigate('/store/recon')}>Mở Đối soát cửa hàng</button>
         </div>
         <div className="mem-caption">Trong 60 ngày gần đây: khoản khai lệch số POS mà chưa giải trình, và khoản truy thu chưa thu.</div>
         {recon.loading ? <Loading /> : recon.error ? <ErrorBox error={recon.error} retry={recon.reload} /> : !recon.data?.length ? <Empty title="Không có khoản nào cần giải trình" /> : recon.data.map(({ a, diff, off }) => (

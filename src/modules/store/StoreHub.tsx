@@ -38,8 +38,11 @@ export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
     key: 'sales', title: 'Báo cáo doanh thu',
     tabs: [
       { key: 'close', label: 'Sổ thu ngân', perm: 'store.close', el: () => <ShiftCloseForm /> },
-      { key: 'revenue', label: 'Đối soát cửa hàng', perm: 'store.revenue', el: (r, set) => <Revenue range={r} setRange={set} /> },
     ],
+  },
+  {
+    key: 'recon', title: 'Đối soát cửa hàng',
+    tabs: [{ key: 'revenue', label: 'Đối soát cửa hàng', perm: 'store.revenue', el: (r, set) => <Revenue range={r} setRange={set} /> }],
   },
   {
     key: 'cash', title: 'Quỹ tiền mặt',
@@ -59,7 +62,7 @@ export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
   },
 ]
 
-/** Một mục báo cáo cửa hàng (Báo cáo doanh thu, Quỹ tiền mặt, Đánh giá, Điện nước). */
+/** Một mục báo cáo cửa hàng (Báo cáo doanh thu, Đối soát, Quỹ tiền mặt, Đánh giá, Điện nước). */
 export default function StoreSection({ section }: { section: string }) {
   const { can } = useAuth()
   const s = SECTIONS.find((x) => x.key === section)!
