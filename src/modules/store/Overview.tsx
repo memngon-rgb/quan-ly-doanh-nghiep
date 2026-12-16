@@ -65,6 +65,7 @@ function OpenWork() {
     <div className="stack">
       <div className="section-title ss-head">Việc đang mở</div>
       {!loading && total === 0 && <div className="alert good"><div><span className="t">Không có việc nào đang mở.</span> Mọi thứ đã được xử lý.</div></div>}
+      <div className="ov-2 ov-work">
 
       <div className="mem-card stack">
         <div className="spread">
@@ -130,8 +131,8 @@ function OpenWork() {
 
       <div className="mem-card stack">
         <div className="spread">
-          <div className="section-title">Đánh giá xấu, sự cố food app & Google {reviews.data ? `(${reviews.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: 'review' } })}>Mở Đánh giá food app & Google</button>
+          <div className="section-title">Đánh giá xấu, sự cố {reviews.data ? `(${reviews.data.length})` : ''}</div>
+          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: reviews.data?.some((r) => r.channel !== 'gmap') ? 'food' : 'google' } })}>Mở Đánh giá</button>
         </div>
         {reviews.loading ? <Loading /> : reviews.error ? <ErrorBox error={reviews.error} retry={reviews.reload} /> : !reviews.data?.length ? <Empty title="Không có đánh giá xấu hay sự cố 14 ngày qua" /> : reviews.data.map((r) => (
           <div key={r.id} className="list-item">
@@ -142,6 +143,7 @@ function OpenWork() {
         ))}
       </div>
 
+      </div>
       {adding && <IssueForm onClose={() => setAdding(false)} onSaved={() => { toast('Đã thêm vấn đề'); issues.reload() }} />}
       {closing && <CloseForm issue={closing} onClose={() => setClosing(null)} onSaved={() => { toast('Đã đóng vấn đề'); issues.reload() }} />}
     </div>

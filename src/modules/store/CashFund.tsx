@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { clearDraft, readDraft, writeDraft } from '../../core/draft'
+import { MonthNav } from '../../core/DateRange'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../core/auth'
 import { addDays, money, monthLabel, monthRange, num, shiftMonth, thisMonth, today, vnDate } from '../../core/format'
 import { ErrorBox, Loading, Modal, errText, useAsync, useToast } from '../../core/ui'
 import { listShiftCloses } from '../finance/api'
-import type { ShiftClose } from '../finance/types'
 import { isStore } from './PhotoBits'
-import { handOverSlip, handoverTableMissing, listHandovers, receiveHandover, saveHandover, type CashHandover, type HandoverDraft } from './api'
+import { deleteHandover, handOverSlip, handoverTableMissing, listHandovers, receiveHandover, saveHandover, type CashHandover, type HandoverDraft } from './api'
+import { bookStartOf, cashBook, dm, outDay } from './cashBook'
 import { DENOMS, denomTotal, moneyWords, nextHandoverDate, sheetCount, type Denoms } from './cashLogic'
 
 /** Địa chỉ in trên phiếu (theo hóa đơn POS). Chi nhánh chưa có thì để dòng chấm cho viết tay. */
@@ -14,7 +16,6 @@ const ADDRESS: Record<string, string> = { 'cửu long': '25/17/1 Cửu Long, Ph�
 const addressOf = (name: string) => Object.entries(ADDRESS).find(([k]) => name.toLowerCase().includes(k))?.[1] ?? ''
 const LOOKBACK = 45
 const DEST: Record<string, string> = { bank: 'Nộp ngân hàng', advance: 'Tạm ứng bếp tổng' }
-const dm = (s: string) => vnDate(s).slice(0, 5)
 type Person = { name: string; phone: string; role: string }
 /** "09:15 ngày 14/12/2026" */
 const fmtStamp = (iso: string) => {
@@ -28,76 +29,66 @@ function SlipBadge({ status }: { status: CashHandover['status'] }) {
   return <span className="cf-unpaid">Chưa nộp</span>
 }
 
-/** Tiền mặt thực tế của một ca (đếm két trừ tiền lẻ đầu ca, đã trừ chi) — thu ngân nhập khi chốt ca. */
-const cashOf = (c: ShiftClose) => {
-  const l = c.lines.find((x) => x.src === 'cash')
-  return l?.actual ?? Math.max(0, c.cash_count - c.open_float)
-}
-
-/** Quỹ tiền mặt: tiền mặt sau chi nằm ở két cửa hàng, đến lịch thì lập phiếu nộp tiền, đếm số tờ. */
 export default function CashFund() {
   const { branches: all, branchId, can, access } = useAuth()
   const toast = useToast()
   const branches = all.filter(isStore)
-  const [brPick, setBr] = useState('')
+  // Phiếu đang lập dở (chuyển app trên điện thoại, trang tải lại vẫn mở lại phiếu)
+  const slipKey = `slip:${access?.profile.id ?? ''}`
+  const [saved] = useState(() => readDraft<{ br: string; d: HandoverDraft }>(slipKey))
+  const [brPick, setBr] = useState(saved?.br ?? '')
   const br = brPick || branches.find((b) => b.id === branchId)?.id || branches[0]?.id || ''
   const branch = branches.find((b) => b.id === br)
   const now = today()
   const [ym, setYm] = useState(thisMonth())
   const mr = monthRange(ym)
   const back = addDays(now, -LOOKBACK)
-  const from = mr.from < back ? mr.from : back
   const to = mr.to > now ? now : mr.to
-  const shifts = useAsync(() => (br ? listShiftCloses(br, from, to) : Promise.resolve([])), [br, from, to])
   const slips = useAsync(() => (br ? listHandovers(br) : Promise.resolve([])), [br])
-  const [form, setForm] = useState<HandoverDraft | null>(null)
+  // Sổ quỹ mở từ đầu tháng có phiếu nộp đầu tiên (chưa có phiếu: đầu tháng của 45 ngày trước) và cố định ở đó,
+  // nên tồn đầu kỳ tháng nào cũng đúng bằng tồn cuối kỳ tháng trước
+  const bookStart = bookStartOf(slips.data ?? [], back)
+  const from = slips.loading ? '' : mr.from < bookStart ? mr.from : bookStart
+  const shifts = useAsync(() => (br && from ? listShiftCloses(br, from, to) : Promise.resolve([])), [br, from, to])
+  const [form, setForm] = useState<HandoverDraft | null>(saved?.d ?? null)
   const [printing, setPrinting] = useState<HandoverDraft | null>(null)
   const [confirming, setConfirming] = useState<CashHandover | null>(null)
   const [handing, setHanding] = useState<CashHandover | null>(null)
   const [stamp, setStamp] = useState('')
+  // ô đang mở chi tiết: ngày + cột (thu / chi)
+  const [openDay, setOpenDay] = useState<string | null>(null)
+  const toggle = (k: string) => setOpenDay(openDay === k ? null : k)
   const openHand = (h: CashHandover) => { setStamp(fmtStamp(new Date().toISOString())); setHanding(h) }
   const canMake = can('store.close') || can('store.cash')
+  async function removeSlip(h: CashHandover) {
+    if (!confirm(`Xoá phiếu ${h.slip_no} (${num(h.amount)}đ)? Xoá rồi không khôi phục được.`)) return
+    try {
+      await deleteHandover(h.id)
+      if (form?.id === h.id) { clearDraft(slipKey); setForm(null) }
+      toast(`Đã xoá phiếu ${h.slip_no}.`)
+      slips.reload()
+    } catch (e) { toast(errText(e), true) }
+  }
 
   const data = useMemo(() => {
-    const live = (slips.data ?? []).filter((h) => h.status !== 'cancelled')
-    const slipOf = (d: string) => live.find((h) => h.period_from <= d && d <= h.period_to)
-    const byDay = new Map<string, { morning?: number; evening?: number }>()
-    let float = 1000000
-    let latest = ''
-    for (const c of shifts.data ?? []) {
-      const v = byDay.get(c.close_date) ?? {}
-      v[c.shift] = cashOf(c)
-      byDay.set(c.close_date, v)
-      const k = `${c.close_date}${c.shift === 'evening' ? 1 : 0}`
-      if (k > latest) { latest = k; float = c.open_float }
-    }
-    const totalOf = (d: string) => { const v = byDay.get(d); return (v?.morning ?? 0) + (v?.evening ?? 0) }
-    const first = [...byDay.keys()].sort()[0] ?? now
-    // tiền đã rời cửa hàng khi phiếu đã bàn giao cho QLVH (handed) hoặc QLVH đã nộp (received)
-    const gone = (h?: CashHandover) => h?.status === 'handed' || h?.status === 'received'
-    const unpaid = (d: string) => byDay.has(d) && !gone(slipOf(d))
-    const rows = Array.from({ length: mr.days }, (_, i) => {
-      const d = `${ym}-${String(i + 1).padStart(2, '0')}`
-      const v = byDay.get(d)
-      return { d, morning: v?.morning, evening: v?.evening, has: !!v, total: totalOf(d), slip: slipOf(d) }
-    })
-    const fund = rows.reduce((s, x) => s + x.total, 0)
-    const paid = rows.filter((x) => gone(x.slip)).reduce((s, x) => s + x.total, 0)
-    const waiting = rows.filter((x) => x.slip?.status === 'handed').reduce((s, x) => s + x.total, 0)
-    let carry = 0
-    for (let d = first; d < mr.from; d = addDays(d, 1)) if (unpaid(d)) carry += totalOf(d)
+    const last = mr.to < now ? mr.to : now
+    const book = cashBook(shifts.data ?? [], slips.data ?? [], mr.from, last, bookStart)
+    const { live, byDay, slipOf } = book
+    const totalOf = (d: string) => byDay.get(d)?.net ?? 0
     const lastTo = live.reduce<string | null>((m, h) => (!m || h.period_to > m ? h.period_to : m), null)
+    const firstDay = [...byDay.keys()].sort()[0] ?? now
     let oldest: string | null = null
-    for (let d = first; d <= now; d = addDays(d, 1)) if (byDay.has(d) && !slipOf(d)) { oldest = d; break }
+    for (let d = firstDay; d <= now; d = addDays(d, 1)) if (byDay.has(d) && !slipOf(d)) { oldest = d; break }
     // số phải nộp của một kỳ: các ngày chưa thuộc phiếu khác (phiếu đang sửa vẫn tính ngày của chính nó)
     const sumRange = (a: string, b: string, except?: string) => {
       let s = 0
       for (let d = a; d <= b; d = addDays(d, 1)) { const h = slipOf(d); if (!h || h.id === except) s += totalOf(d) }
       return s
     }
-    const monthSlips = live.filter((h) => h.period_to >= mr.from && h.period_from <= mr.to)
-    return { rows, fund, paid, waiting, carry, float, lastTo, oldest, sumRange, monthSlips }
-  }, [shifts.data, slips.data, now, ym, mr.from, mr.to, mr.days])
+    const inMonth = (d: string | null) => !!d && d >= mr.from && d <= mr.to
+    const monthSlips = live.filter((h) => (h.period_to >= mr.from && h.period_from <= mr.to) || inMonth(outDay(h)))
+    return { ...book, lastTo, oldest, sumRange, monthSlips }
+  }, [shifts.data, slips.data, now, mr.from, mr.to, bookStart])
 
   // người nộp / người nhận đã ghi ở các phiếu trước (phiếu mới nhất trước) để gợi ý và tự điền
   const people = useMemo(() => {
@@ -138,16 +129,13 @@ export default function CashFund() {
   if (!branches.length) return <div className="mem-card">Chưa có cửa hàng.</div>
   const loading = shifts.loading || slips.loading
   const err = shifts.error || slips.error
-  const unpaidM = data.fund - data.paid
 
   return (
     <div className="stack">
       <div className="spread">
         <div className="row">
           {branches.length > 1 && <select className="input" aria-label="Cửa hàng" value={br} onChange={(e) => setBr(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
-          <button className="mem-btn mem-btn-sm" onClick={() => setYm(shiftMonth(ym, -1))} aria-label="Tháng trước">‹</button>
-          <b>{monthLabel(ym)}</b>
-          <button className="mem-btn mem-btn-sm" onClick={() => setYm(shiftMonth(ym, 1))} aria-label="Tháng sau" disabled={ym >= thisMonth()}>›</button>
+          <MonthNav value={ym} onChange={setYm} />
         </div>
         {canMake && <button className="mem-btn mem-btn-primary" disabled={loading || !!err} onClick={() => setForm(newSlip())}>Lập phiếu nộp tiền</button>}
       </div>
@@ -157,11 +145,17 @@ export default function CashFund() {
           {handoverTableMissing && <p className="mem-caption cf-warn">Chưa chạy migration 0036_cash_fund.sql trên Supabase nên chưa lưu được phiếu nộp tiền.</p>}
           <div className="mem-card">
             <div className="ut-sum cf-sum">
-              <div><span>Quỹ tổng</span><b>{money(data.fund)}</b></div>
+              <div><span>Tồn đầu kỳ</span><b>{money(data.open)}</b><small>{mr.from > bookStart ? `cuối kỳ ${monthLabel(shiftMonth(ym, -1)).replace('Tháng ', 'T')}` : ''}</small></div>
+              <div><span>Thu</span><b>{money(data.thu)}</b><small>{data.inc ? `gồm thu khác ${num(data.inc)}` : ''}</small></div>
+              <div><span>Chi</span><b>{money(data.chi)}</b><small>{data.paid ? `gồm nộp ${num(data.paid)}` : ''}</small></div>
+              <div className="ut-total"><span>Tồn cuối kỳ</span><b>{money(data.close)}</b></div>
+            </div>
+            <div className="ut-sum cf-sum cf-sum2">
               <div><span>Tiền két</span><b>{money(data.float)}</b></div>
+              <div><span>Tổng tiền</span><b>{money(data.paid + data.close)}</b></div>
               <div><span>Đã nộp</span><b>{money(data.paid)}</b><small>{data.waiting ? `${num(data.waiting)} chờ QLVH nộp` : ''}</small></div>
-              <div className="ut-total"><span>Chưa nộp</span><b>{money(unpaidM + data.carry)}</b>
-                <small>{data.carry ? `gồm ${num(data.carry)} tháng trước` : ''}{data.carry && ym === thisMonth() ? ' · ' : ''}{ym === thisMonth() ? `dự kiến nộp ${vnDate(nextHandoverDate(now))}` : ''}</small>
+              <div className="ut-total"><span>Chưa nộp</span><b>{money(data.close)}</b>
+                <small>{ym === thisMonth() && data.close > 0 ? `dự kiến nộp ${vnDate(nextHandoverDate(now))}` : ''}</small>
               </div>
             </div>
           </div>
@@ -186,6 +180,7 @@ export default function CashFund() {
                         <div className="row cf-act">
                           {h.status === 'counted' && canMake && <button className="mem-btn mem-btn-sm" onClick={() => setForm({ ...h })}>Sửa</button>}
                           <button className="mem-btn mem-btn-sm" onClick={() => setPrinting(h)}>In</button>
+                          {h.status === 'counted' && canMake && <button className="mem-btn mem-btn-sm" onClick={() => void removeSlip(h)}>Xoá</button>}
                           {h.status === 'counted' && canMake && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => openHand(h)}>Xác nhận bàn giao</button>}
                           {(h.status === 'counted' || h.status === 'handed') && can('store.cash') && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => setConfirming(h)}>Xác nhận nộp</button>}
                         </div>
@@ -198,29 +193,79 @@ export default function CashFund() {
           </div>
 
           <div className="mem-card">
-            <div className="section-title">Tiền mặt theo ngày</div>
-            <div className="table-wrap"><table className="tbl cf-tbl cf-center">
-              <thead><tr><th>Ngày</th><th>Ca sáng</th><th>Ca tối</th><th>Cộng</th><th>Trạng thái</th></tr></thead>
-              <tbody>{data.rows.map((x) => (
-                <tr key={x.d} className={x.d > now ? 'ut-future' : undefined}>
-                  <td>{dm(x.d)}</td>
-                  <td className="num">{x.morning === undefined ? '' : num(x.morning)}</td>
-                  <td className="num">{x.evening === undefined ? '' : num(x.evening)}</td>
-                  <td className="num">{x.has ? <b>{num(x.total)}</b> : ''}</td>
-                  <td>{!x.has ? '' : <SlipBadge status={x.slip?.status ?? 'counted'} />}</td>
+            <div className="section-title">Sổ quỹ tiền mặt</div>
+            <div className="table-wrap"><table className="tbl cf-tbl cf-book cf-cols keep">
+              <thead>
+                <tr><th rowSpan={2} className="cf-date">Ngày</th><th colSpan={2} className="cf-g cf-gs">Ca sáng</th><th colSpan={2} className="cf-g cf-gs">Ca tối</th><th rowSpan={2} className="cf-gs">Nộp tiền</th><th colSpan={2} className="cf-g cf-gs cf-sum">Tổng ngày</th><th rowSpan={2} className="cf-sep">Tồn</th><th rowSpan={2}>Trạng thái</th></tr>
+                <tr><th className="cf-gs">Thu</th><th>Chi</th><th className="cf-gs">Thu</th><th>Chi</th><th className="cf-gs cf-sum">Thu</th><th className="cf-sum">Chi</th></tr>
+              </thead>
+              <tbody>
+                <tr className="cf-open"><td className="cf-date">Đầu kỳ</td><td colSpan={7} className="cf-gs" /><td className="num cf-sep">{num(data.open)}</td><td /></tr>
+                {data.rows.map((x) => {
+                  const part = (k: string) => x.parts.find((p) => p.key === k)
+                  // ô số bấm vào xem chi tiết ngay dưới dòng ngày
+                  const cell = (k: string, col: 'thu' | 'chi', v: number, cls = '') => {
+                    const id = `${x.d}|${k}|${col}`
+                    return <td className={`num ${cls}`}>{v ? <button type="button" className="cf-chi" aria-expanded={openDay === id} onClick={() => toggle(id)}>{num(v)}</button> : ''}</td>
+                  }
+                  const m = part('morning'), e = part('evening'), o = part('out')
+                  const opened = openDay?.startsWith(`${x.d}|`) ? openDay.split('|') : null
+                  let detail: { title: string; list: { label: string; sub: string; amount: number }[] } | null = null
+                  if (opened) {
+                    const [, k, col] = opened
+                    const p = k === 'all' ? null : part(k)
+                    const list = col === 'thu' ? (p ? p.thuItems : x.thuItems) : (p ? p.items : x.items)
+                    detail = { title: `${col === 'thu' ? 'Thu' : 'Chi'} · ${p ? p.label.toLowerCase() : 'cả ngày'} ${dm(x.d)}`, list }
+                  }
+                  return (
+                    <Fragment key={x.d}>
+                      <tr className={`${x.parts.length ? '' : 'cf-none'}${opened ? ' cf-on' : ''}`}>
+                        <td className="cf-date">{dm(x.d)}</td>
+                        {cell('morning', 'thu', m?.thu ?? 0, 'cf-gs')}
+                        {cell('morning', 'chi', m?.chi ?? 0)}
+                        {cell('evening', 'thu', e?.thu ?? 0, 'cf-gs')}
+                        {cell('evening', 'chi', e?.chi ?? 0)}
+                        {cell('out', 'chi', o?.chi ?? 0, 'cf-gs')}
+                        {cell('all', 'thu', x.thu, 'cf-gs cf-sum')}
+                        {cell('all', 'chi', x.chi, 'cf-sum')}
+                        <td className="num cf-sep">{num(x.bal)}</td>
+                        <td className="cf-st">{x.has ? <SlipBadge status={x.slip?.status ?? 'counted'} /> : ''}</td>
+                      </tr>
+                      {detail && (
+                        <tr className="cf-detail"><td colSpan={10}>
+                          <div className="cf-dhead">{detail.title}</div>
+                          {detail.list.map((it, j) => (
+                            <div key={j} className="cf-item"><span>{it.label}<small>{it.sub}</small></span><b>{num(it.amount)}</b></div>
+                          ))}
+                        </td></tr>
+                      )}
+                    </Fragment>
+                  )
+                })}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td className="cf-date">Cộng</td>
+                  <td className="num cf-gs">{num(data.sums.morning.thu)}</td><td className="num">{num(data.sums.morning.chi)}</td>
+                  <td className="num cf-gs">{num(data.sums.evening.thu)}</td><td className="num">{num(data.sums.evening.chi)}</td>
+                  <td className="num cf-gs">{num(data.sums.out.chi)}</td>
+                  <td className="num cf-gs cf-sum">{num(data.thu)}</td><td className="num cf-sum">{num(data.chi)}</td>
+                  <td className="num cf-sep">{num(data.close)}</td><td />
                 </tr>
-              ))}</tbody>
+              </tfoot>
             </table></div>
           </div>
         </>
       )}
 
       {form && (
-        <SlipForm draft={form} people={people} branchName={branch?.name ?? ''} sumRange={data.sumRange} onClose={() => setForm(null)}
+        <SlipForm draft={form} people={people} branchName={branch?.name ?? ''} sumRange={data.sumRange} onClose={() => { clearDraft(slipKey); setForm(null) }}
+          onChange={(d) => writeDraft(slipKey, { br, d })}
           onPrint={(d) => setPrinting(d)}
           onSave={async (d) => {
             await saveHandover(d)
             toast(`Đã lưu phiếu ${d.slip_no}.`)
+            clearDraft(slipKey)
             setForm(null)
             slips.reload()
           }} />
@@ -255,11 +300,12 @@ export default function CashFund() {
 }
 
 /* ---------- Phiếu nộp tiền: nhập người nộp, người nhận, đếm số tờ ---------- */
-function SlipForm({ draft, people, branchName, sumRange, onClose, onSave, onPrint }: {
+function SlipForm({ draft, people, branchName, sumRange, onClose, onChange, onSave, onPrint }: {
   draft: HandoverDraft; people: Map<string, Person>; branchName: string; sumRange: (a: string, b: string, except?: string) => number
-  onClose: () => void; onSave: (d: HandoverDraft) => Promise<void>; onPrint: (d: HandoverDraft) => void
+  onClose: () => void; onChange: (d: HandoverDraft) => void; onSave: (d: HandoverDraft) => Promise<void>; onPrint: (d: HandoverDraft) => void
 }) {
   const [d, setD] = useState<HandoverDraft>(draft)
+  useEffect(() => { if (d !== draft) onChange(d) }, [d]) // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const set = (p: Partial<HandoverDraft>) => setD((x) => ({ ...x, ...p }))

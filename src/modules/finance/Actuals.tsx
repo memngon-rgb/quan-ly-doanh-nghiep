@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useAuth } from '../../core/auth'
+import { MonthNav } from '../../core/DateRange'
 import type { Range } from '../../core/DateRange'
-import { monthLabel, monthRange, money, num, shiftMonth, thisMonth, vnDate } from '../../core/format'
+import { monthLabel, monthRange, money, num, thisMonth, vnDate } from '../../core/format'
 import { compressImage } from '../../core/image'
 import { Empty, ErrorBox, Loading, Modal, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { readSheets } from '../../core/excel'
@@ -105,9 +106,7 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
       )}
       {onRange && (
         <div className="row" style={{ alignItems: 'center' }}>
-          <button className="mem-btn mem-btn-sm" onClick={() => { setYm(shiftMonth(ym, -1)); setOpen(new Set()) }} aria-label="Tháng trước">‹</button>
-          <b>{monthLabel(ym)}</b>
-          <button className="mem-btn mem-btn-sm" onClick={() => { setYm(shiftMonth(ym, 1)); setOpen(new Set()) }} aria-label="Tháng sau">›</button>
+          <MonthNav value={ym} onChange={(v) => { setYm(v); setOpen(new Set()) }} />
         </div>
       )}
       {!loading && !error && monthRows.length > 0 && (

@@ -4,7 +4,7 @@ import type { Range } from '../../core/DateRange'
 import { addDays, today, vnDate } from '../../core/format'
 import { compressImage } from '../../core/image'
 import { Empty, ErrorBox, Loading, Modal, errText, useAsync, useToast } from '../../core/ui'
-import { chLabel, channelsFor } from './AppReviews'
+import { chLabel, channelsFor, inScope, storesFor, type Scope } from './AppReviews'
 import { PhotoLinks, PhotoPicker, isStore } from './PhotoBits'
 import { deleteCustomerReview, listCustomerReviews, saveCustomerReview, uploadPhoto, type CustomerReview } from './api'
 
@@ -42,16 +42,16 @@ export function summarize(rows: CustomerReview[]) {
 }
 
 /** Đánh giá khách: ghi từng đánh giá, gắn nhóm vấn đề, tổng hợp theo tuần hoặc tháng. */
-export default function CustomerReviews({ range }: { range: Range }) {
+export default function CustomerReviews({ range, scope }: { range: Range; scope?: Scope }) {
   const { branches: all, branchId, can } = useAuth()
-  const branches = all.filter(isStore)
+  const branches = storesFor(all.filter(isStore), scope)
   const canWrite = can('store.review')
   const toast = useToast()
   const list = useAsync(() => listCustomerReviews(branchId, range.from, range.to), [branchId, range.from, range.to])
   const [editing, setEditing] = useState<CustomerReview | 'new' | null>(null)
   const [by, setBy] = useState<'week' | 'month'>('week')
   const [filter, setFilter] = useState('')
-  const rows = list.data ?? []
+  const rows = useMemo(() => (list.data ?? []).filter((r) => inScope(r.channel, scope)), [list.data, scope])
   const sum = useMemo(() => summarize(rows), [rows])
   const periods = useMemo(() => {
     const m = new Map<string, CustomerReview[]>()
@@ -74,7 +74,7 @@ export default function CustomerReviews({ range }: { range: Range }) {
       </div>
 
       {list.loading ? <Loading /> : list.error ? <ErrorBox error={list.error} retry={list.reload} /> : rows.length === 0 ? (
-        <Empty title="Chưa ghi đánh giá khách nào trong khoảng ngày này" hint="Mỗi khi có đánh giá mới trên Google hay app giao đồ ăn, bấm “Ghi đánh giá khách”, chép nội dung và chọn nhóm vấn đề." />
+        <Empty title="Chưa ghi đánh giá khách nào trong khoảng ngày này" hint={`Mỗi khi có đánh giá mới trên ${scope === 'google' ? 'Google' : scope === 'food' ? 'app giao đồ ăn' : 'Google hay app giao đồ ăn'}, bấm “Ghi đánh giá khách”, chép nội dung và chọn nhóm vấn đề.`} />
       ) : (
         <>
           <div className="mem-grid-4">
@@ -123,10 +123,10 @@ export default function CustomerReviews({ range }: { range: Range }) {
             <div className="spread"><div className="section-title">{filter ? `Đánh giá chưa tốt về ${gLabel(filter)} (${shown.length})` : `Tất cả đánh giá (${rows.length})`}</div>
               {filter && <button className="mem-btn mem-btn-sm" onClick={() => setFilter('')}>Bỏ lọc</button>}</div>
             <div className="table-wrap"><table className="tbl">
-              <thead><tr><th>Ngày</th>{branches.length > 1 && <th>Cửa hàng</th>}<th>Kênh</th><th className="num">Sao</th><th>Khách viết</th><th>Nhóm, vấn đề</th><th>Nguyên nhân và xử lý</th><th /></tr></thead>
+              <thead><tr><th>Ngày</th>{branches.length > 1 && <th>Cửa hàng</th>}{scope !== 'google' && <th>Kênh</th>}<th className="num">Sao</th><th>Khách viết</th><th>Nhóm, vấn đề</th><th>Nguyên nhân và xử lý</th><th /></tr></thead>
               <tbody>{shown.map((r) => (
                 <tr key={r.id}>
-                  <td>{vnDate(r.review_date)}</td>{branches.length > 1 && <td>{name.get(r.branch_id) ?? '—'}</td>}<td>{chLabel(r.channel)}</td>
+                  <td>{vnDate(r.review_date)}</td>{branches.length > 1 && <td>{name.get(r.branch_id) ?? '—'}</td>}{scope !== 'google' && <td>{chLabel(r.channel)}</td>}
                   <td className="num">{isBad(r) ? <b style={{ color: 'var(--mem-danger)' }}>{r.stars}★</b> : `${r.stars}★`}</td>
                   <td style={{ whiteSpace: 'pre-wrap', maxWidth: 320 }}>{r.customer && <b>{r.customer}: </b>}{r.content || '—'}</td>
                   <td>{r.groups.map((g) => <span key={g} className={`mem-tag ${isBad(r) ? 'mem-tag-danger' : 'mem-tag-success'}`} style={{ marginRight: 4 }}>{gLabel(g)}</span>)}
@@ -140,17 +140,17 @@ export default function CustomerReviews({ range }: { range: Range }) {
           </div>
         </>
       )}
-      {editing && <ReviewForm initial={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={list.reload} />}
+      {editing && <ReviewForm scope={scope} initial={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={list.reload} />}
     </div>
   )
 }
 
-function ReviewForm({ initial, onClose, onSaved }: { initial: CustomerReview | null; onClose: () => void; onSaved: () => void }) {
+function ReviewForm({ scope, initial, onClose, onSaved }: { scope?: Scope; initial: CustomerReview | null; onClose: () => void; onSaved: () => void }) {
   const { branches: all, branchId } = useAuth()
-  const branches = all.filter(isStore)
+  const branches = storesFor(all.filter(isStore), scope)
   const toast = useToast()
   const [branch, setBranch] = useState(initial?.branch_id || branches.find((b) => b.id === branchId)?.id || branches.find((b) => /cửu long/i.test(b.name))?.id || branches[0]?.id || '')
-  const channels = channelsFor(branches.find((b) => b.id === branch)?.name)
+  const channels = channelsFor(branches.find((b) => b.id === branch)?.name, scope)
   const [date, setDate] = useState(initial?.review_date ?? today())
   const [channel, setChannel] = useState(initial?.channel ?? (channels.some((c) => c.key === 'gmap') ? 'gmap' : channels[0]?.key ?? ''))
   const [stars, setStars] = useState(initial?.stars ?? 0)
@@ -194,7 +194,7 @@ function ReviewForm({ initial, onClose, onSaved }: { initial: CustomerReview | n
         <div className="form-grid">
           {branches.length > 1 && <div className="field"><label htmlFor="cr-br">Cửa hàng</label><select id="cr-br" className="input" value={branch} onChange={(e) => setBranch(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>}
           <div className="field"><label htmlFor="cr-date">Ngày khách đánh giá</label><input id="cr-date" className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-          <div className="field"><label htmlFor="cr-ch">Kênh</label><select id="cr-ch" className="input" value={channel} onChange={(e) => setChannel(e.target.value)}>{channels.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select></div>
+          {channels.length > 1 && <div className="field"><label htmlFor="cr-ch">Kênh</label><select id="cr-ch" className="input" value={channel} onChange={(e) => setChannel(e.target.value)}>{channels.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select></div>}
           <div className="field"><label htmlFor="cr-cus">Tên khách (nếu có)</label><input id="cr-cus" className="input" value={customer} onChange={(e) => setCustomer(e.target.value)} /></div>
         </div>
         <div className="field"><label>Số sao</label>
