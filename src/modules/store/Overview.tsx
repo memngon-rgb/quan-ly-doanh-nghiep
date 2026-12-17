@@ -92,8 +92,8 @@ function OpenWork() {
           <button className="mem-btn mem-btn-primary" onClick={() => navigate('/store/sales', { state: { tab: 'close' } })}>Mở Sổ thu ngân</button>
         </div>
         <div className="mem-caption">14 ngày gần đây đã có doanh thu iPOS nhưng cửa hàng chưa ghi sổ thu ngân.</div>
-        {gaps.loading ? <Loading /> : gaps.error ? <ErrorBox error={gaps.error} retry={gaps.reload} /> : !gaps.data?.length ? <Empty title="Đã khai đủ các ngày" /> : gaps.data.map((g) => (
-          <div key={`${g.branch}|${g.date}`} className="list-item"><div><b>{name.get(g.branch) ?? '—'}</b> · {vnDate(g.date)}</div><span className="mem-tag mem-tag-warning">Chưa khai</span></div>
+        {gaps.loading ? <Loading /> : gaps.error ? <ErrorBox error={gaps.error} retry={gaps.reload} /> : !gaps.data?.length ? <Empty title="Đã ghi đủ các ngày" /> : gaps.data.map((g) => (
+          <div key={`${g.branch}|${g.date}`} className="list-item"><div><b>{name.get(g.branch) ?? '—'}</b> · {vnDate(g.date)}</div><span className="mem-tag mem-tag-warning">Chưa ghi</span></div>
         ))}
       </div>
 
