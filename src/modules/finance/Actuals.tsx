@@ -88,7 +88,7 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
 
   return (
     <div className="stack">
-      <div className="mem-caption">Thực thu lấy từ Sổ thu ngân (cộng các ca trong ngày), so với POS, trước khi công ty trừ nợ và quảng cáo.</div>
+      <div className="mem-caption">DT CH lấy từ Sổ thu ngân (cộng các ca trong ngày), so với DT POS, trước khi công ty trừ nợ và quảng cáo.</div>
       {!branchId && stores.length > 1 && (
         <div className="seg" role="tablist" aria-label="Cửa hàng" style={{ flexWrap: 'wrap', alignSelf: 'flex-start' }}>
           {stores.map((b) => {
@@ -104,8 +104,8 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
       )}
       {!loading && !error && monthRows.length > 0 && (
         <div className="mem-grid-4">
-          <div className="mem-card"><div className="mem-caption">Phải về (POS)</div><div className="mem-kpi">{money(sum.pos)}</div></div>
-          <div className="mem-card"><div className="mem-caption">Thực thu</div><div className="mem-kpi">{money(sum.amount)}</div></div>
+          <div className="mem-card"><div className="mem-caption">DT POS</div><div className="mem-kpi">{money(sum.pos)}</div></div>
+          <div className="mem-card"><div className="mem-caption">DT CH</div><div className="mem-kpi">{money(sum.amount)}</div></div>
           <div className="mem-card"><div className="mem-caption">Dòng bị lệch</div><div className="mem-kpi">{sum.offN}</div></div>
           <div className="mem-card"><div className="mem-caption">Truy thu</div><div className="mem-kpi">{money(sum.recovery)}</div></div>
         </div>
@@ -117,7 +117,7 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
           <div className="mem-card" style={{ padding: 0, overflow: 'hidden' }}>
             <div className="day-head"><b>{onRange ? `Tổng ${monthLabel(ym).toLowerCase()} theo nguồn tiền` : 'Tổng cả kỳ theo nguồn tiền'}</b><span className="mem-caption">{vnDate(sumRange.from)} → {vnDate(sumRange.to)}</span></div>
             <div className="table-wrap"><table className="tbl">
-              <thead><tr><th>Nguồn</th><th className="num">Phải về (POS)</th><th className="num">Thực thu</th><th className="num">Chênh</th><th className="num">Số dòng lệch</th><th className="num">Truy thu</th></tr></thead>
+              <thead><tr><th>Nguồn</th><th className="num">DT POS</th><th className="num">DT CH</th><th className="num">Chênh</th><th className="num">Số dòng lệch</th><th className="num">Truy thu</th></tr></thead>
               <tbody>{bySrc.map((c) => {
                 const d = c.pos - c.amount
                 return (
@@ -146,8 +146,8 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
                 <button type="button" className="day-head day-toggle" aria-expanded={isOpen} onClick={toggle}>
                   <div><b>{isOpen ? '▾' : '▸'} {d.label}</b></div>
                   <div className="day-sum">
-                    <span>Phải về <b>{money(d.pos)}</b></span>
-                    <span>Thực thu <b>{money(d.amount)}</b></span>
+                    <span>DT POS <b>{money(d.pos)}</b></span>
+                    <span>DT CH <b>{money(d.amount)}</b></span>
                     {d.offN > 0 ? <span className="mem-tag mem-tag-danger">{d.offN} dòng lệch</span> : <span className="mem-tag mem-tag-success">Khớp hết</span>}
                   </div>
                 </button>
@@ -158,8 +158,8 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
                     <div key={a.id} className={`day-row ${short ? 'bad' : ''}`}>
                       <div className="day-main">
                         <span className="day-src">{SRC_LABEL[a.source as Src] ?? a.source}{a.date_from !== a.date_to && <span className="mem-caption"> · {vnDate(a.date_from)} → {vnDate(a.date_to)}</span>}</span>
-                        <span className="num day-n"><span className="mem-caption">POS</span> {money(pos)}</span>
-                        <span className="num day-n"><span className="mem-caption">Thực thu</span> <b>{money(a.amount)}</b></span>
+                        <span className="num day-n"><span className="mem-caption">DT POS</span> {money(pos)}</span>
+                        <span className="num day-n"><span className="mem-caption">DT CH</span> <b>{money(a.amount)}</b></span>
                         <span className={`day-diff ${short ? 'neg' : over ? 'pos' : ''}`}>{short ? `Thiếu ${num(diff)}đ` : over ? `Dư ${num(-diff)}đ` : 'Khớp'}</span>
                         <span className="day-act">
                           {a.photo_path && <button className="mem-btn mem-btn-sm" onClick={() => void openPhoto(a.photo_path!)}>Ảnh</button>}
@@ -223,7 +223,7 @@ function ActualForm({ actual, defaultBranch, range, onClose, onSaved }: { actual
     if (!branch) return setErr('Hãy chọn cửa hàng.')
     if (from > to) return setErr('Ngày bắt đầu phải trước ngày kết thúc.')
     if (!amount) return setErr('Hãy nhập doanh thu thực tế trên app.')
-    if (off && !explain.trim()) return setErr('Thực thu đang lệch với số phải về. Hãy điền giải trình.')
+    if (off && !explain.trim()) return setErr('DT CH đang lệch với DT POS. Hãy điền giải trình.')
     setBusy(true)
     setErr('')
     try {
@@ -257,7 +257,7 @@ function ActualForm({ actual, defaultBranch, range, onClose, onSaved }: { actual
           <div className={`alert ${off ? 'warn' : ''}`}>
             <div>
               Số phải về theo POS cho kỳ này: <b>{money(pos)}</b>.{' '}
-              {amount > 0 && (off ? <>Thực thu {diff! > 0 ? 'thấp hơn' : 'cao hơn'} POS <b>{money(Math.abs(diff!))}</b>, cần giải trình.</> : <>Thực thu khớp số POS.</>)}
+              {amount > 0 && (off ? <>DT CH {diff! > 0 ? 'thấp hơn' : 'cao hơn'} DT POS <b>{money(Math.abs(diff!))}</b>, cần giải trình.</> : <>DT CH khớp DT POS.</>)}
             </div>
           </div>
         )}
