@@ -343,21 +343,56 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .day-row { padding:10px 16px; border-bottom:1px solid #f0f3ef; }
 .day-row:last-child { border-bottom:0; }
 .day-row.bad { background:#fff7f5; }
-.day-main { display:grid; grid-template-columns: minmax(110px,1.1fr) 1.2fr 1.2fr 110px auto; gap:10px; align-items:center; }
+.day-main { display:grid; gap:10px; align-items:center; }
+/* Dòng tổng ngày và từng nguồn dùng chung một lưới để các cột thẳng hàng */
+.day-grid { display:grid; grid-template-columns: minmax(150px,1.2fr) minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,0.8fr) 220px; column-gap:28px; row-gap:6px; align-items:center; }
+.day-grid .day-diff { text-align:right; }
+.day-grid .cap { display:none; }
+/* Chi tiết từng ngày: mỗi ngày một khung. Dòng ngày có nhãn nhỏ cạnh số; mở ra thì tên cột ghi một lần, các nguồn không lặp nhãn. */
+.day-head .day-sum { flex-wrap:nowrap; gap:14px; }
+.day-head .ds { width:160px; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.day-head .ds .cap { color:var(--mem-muted); font-size:12px; margin-right:5px; }
+.day-head .ds b { font-size:14px; }
+.day-head .ds-diff { width:130px; font-size:13.5px; }
+.day-head .ds-kt { width:125px; }
+.day-head .ds-tag { width:150px; display:flex; justify-content:flex-end; }
+.day-cols { padding:8px 16px; font-size:12px; font-weight:700; color:var(--mem-muted); background:var(--mem-surface); border-bottom:1px solid #eef1ec; }
+.day-cols > span { text-align:center; }
+.day-card .day-row { background:#fcfdfb; box-shadow:inset 3px 0 0 #9cc9ad; font-size:13.5px; border-bottom-color:#eef1ec; }
+.day-card .day-row .day-n { color:var(--mem-muted); }
+.day-card .day-row .day-n b { color:var(--mem-ink); font-weight:700; }
+.day-card .day-row.bad { background:#fff5f2; }
+.day-grid .day-diff, .day-grid .day-n { white-space:nowrap; }
+.day-card .day-row .day-src, .day-card .day-row .day-note { padding-left:18px; }
 .day-src { font-weight:800; }
 .day-n { text-align:right; font-variant-numeric:tabular-nums; }
 .day-diff { font-weight:800; font-size:13px; color:#3b9260; }
 .day-diff.neg { color:var(--mem-danger); }
-.day-diff.pos { color:#af863b; }
+.day-diff.pos, .over { color:#af863b; }
+.day-diff.c-d2 { color:var(--mem-muted); font-weight:600; }
 .day-act { display:flex; gap:6px; justify-content:flex-end; }
 .day-note { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:13px; }
 @media (max-width:800px) {
   .day-main { grid-template-columns: 1fr 1fr; gap:4px 10px; }
   .day-src { order:1; }
   .day-diff { order:2; text-align:right; }
-  .day-n { order:3; text-align:left; }
-  .day-n:nth-of-type(3) { order:4; text-align:right; }
-  .day-act { order:5; grid-column:1 / -1; justify-content:flex-start; margin-top:4px; }
+  .day-grid { grid-template-columns: 1fr 1fr; gap:4px 10px; }
+  .day-head .day-src { order:1; }
+  .day-head .day-sum { order:2; width:100%; display:grid; grid-template-columns:1fr 1fr; gap:4px 10px; }
+  .day-head .ds { width:auto; text-align:left; }
+  .day-head .ds:nth-child(2), .day-head .ds-kt { text-align:right; }
+  .day-head .ds-diff { order:4; text-align:right; }
+  .day-head .ds-kt { order:3; text-align:left; }
+  .day-head .ds-tag { order:5; grid-column:1 / -1; justify-content:flex-start; }
+  .day-grid .cap { display:inline; color:var(--mem-muted); font-size:12px; }
+  .day-cols { display:none; }
+  .day-card .day-row .day-src, .day-card .day-row .day-note { padding-left:0; }
+  .day-grid .c-d1 { order:2; }
+  .day-grid .c-pos { order:3; text-align:left; }
+  .day-grid .c-ch { order:4; text-align:right; }
+  .day-grid .c-kt { order:5; text-align:left; }
+  .day-grid .c-d2 { order:6; text-align:right; }
+  .day-act { order:7; grid-column:1 / -1; justify-content:flex-start; margin-top:4px; }
   .day-row { padding:10px 12px; }
 }
 .day-toggle { width:100%; border:0; border-bottom:1px solid var(--mem-line); text-align:left; cursor:pointer; font:inherit; color:inherit; }
@@ -581,3 +616,6 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .cf-cols tr.cf-detail td { padding-left:12px; }
 .cf-cols .cf-item, .cf-cols .cf-dhead { margin-left:0; max-width:420px; position:sticky; left:12px; }
 .cf-cols .cf-gs { border-left:1px solid var(--mem-line); }
+
+/* Bảng có tiêu đề cột canh giữa (chị muốn mọi tiêu đề cột canh giữa) */
+.tbl.hc th, .tbl.hc th.num { text-align:center; }

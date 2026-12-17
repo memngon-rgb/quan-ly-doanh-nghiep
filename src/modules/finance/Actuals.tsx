@@ -9,6 +9,10 @@ import { deleteActual, listActuals, listPayments, listTx, receiptUrl, saveActual
 import { ENTRY_SRC, SRC_LABEL, expectedPos, type Src } from './reconLogic'
 import type { Actual } from './types'
 
+/** DT kế toán: tiền thực về (sao kê; tiền mặt = số đã bàn giao). Chưa tách theo chi nhánh nên tạm hiện gạch. */
+const diffText = (d: number) => (d > 0 ? `Thiếu ${num(d)}đ` : d < 0 ? `Dư ${num(-d)}đ` : 'Khớp')
+const diffTone = (d: number) => (d > 0 ? 'neg' : d < 0 ? 'over' : '')
+const acctText = (v: number | null) => (v === null ? '—' : money(v))
 const STATUS_LABEL = { none: 'Chưa giải trình', explained: 'Đã giải trình', approved: 'Kế toán đã duyệt' } as const
 
 /** Danh sách thực thu (tự cộng từ Sổ thu ngân hoặc số cũ nhập tay) (kèm ảnh app, giải trình) và truy thu của kế toán. */
@@ -48,6 +52,14 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
   const detailRange = onRange ? sumRange : range
   const detailRows = useMemo(() => rows.filter((r) => inR(r, detailRange)), [rows, detailRange.from, detailRange.to])
   const [onlyIssues, setOnlyIssues] = useState(false)
+  /** Truy thu đề xuất theo ngày: cộng lệch mọi nguồn (thiếu nguồn này, dư nguồn kia thì bù), bỏ dòng đã duyệt giải trình. */
+  const dayDue = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of rows) if (r.a.explain_status !== 'approved') m.set(r.a.date_from, (m.get(r.a.date_from) ?? 0) + r.diff)
+    return m
+  }, [rows])
+  /** Thiếu dưới 1.000đ (làm tròn, ước tính phí Grab) không tính truy thu */
+  const dueOf = (date: string) => { const v = dayDue.get(date) ?? 0; return v >= 1000 ? v : 0 }
   const bySrc = useMemo(() => {
     const m = new Map<string, { src: string; pos: number; amount: number; recovery: number; offN: number; n: number }>()
     for (const r of monthRows) {
@@ -65,12 +77,14 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
     return [...map.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([date, items0]) => ({
       date, items: [...items0].sort((p, q) => ENTRY_SRC.indexOf(p.a.source as Src) - ENTRY_SRC.indexOf(q.a.source as Src)), label: `${wd[new Date(`${date}T00:00:00`).getDay()]}, ${vnDate(date)}`,
       pos: items0.reduce((t, r) => t + r.pos, 0), amount: items0.reduce((t, r) => t + r.a.amount, 0), offN: items0.filter((r) => r.off).length,
+      due: dueOf(date),
     }))
-  }, [detailRows, onlyIssues, limit])
+  }, [detailRows, onlyIssues, limit, dayDue])
   const sum = useMemo(() => ({
     pos: monthRows.reduce((t, r) => t + r.pos, 0), amount: monthRows.reduce((t, r) => t + r.a.amount, 0),
     recovery: monthRows.reduce((t, r) => t + r.a.recovery, 0), offN: monthRows.filter((r) => r.off).length,
-  }), [monthRows])
+    due: [...new Set(monthRows.map((r) => r.a.date_from))].reduce((t, d) => t + dueOf(d), 0),
+  }), [monthRows, dayDue])
 
   async function openPhoto(path: string) {
     try { window.open(await receiptUrl(path), '_blank', 'noopener') } catch (e) { toast(errText(e), true) }
@@ -106,8 +120,8 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
         <div className="mem-grid-4">
           <div className="mem-card"><div className="mem-caption">DT POS</div><div className="mem-kpi">{money(sum.pos)}</div></div>
           <div className="mem-card"><div className="mem-caption">DT CH</div><div className="mem-kpi">{money(sum.amount)}</div></div>
-          <div className="mem-card"><div className="mem-caption">Dòng bị lệch</div><div className="mem-kpi">{sum.offN}</div></div>
-          <div className="mem-card"><div className="mem-caption">Truy thu</div><div className="mem-kpi">{money(sum.recovery)}</div></div>
+          <div className="mem-card"><div className="mem-caption">DT kế toán</div><div className="mem-kpi">{acctText(null)}</div></div>
+          <div className="mem-card"><div className="mem-caption">Truy thu</div><div className="mem-kpi">{money(sum.due)}</div>{sum.recovery > 0 && <div className="mem-caption">Kế toán đã ghi {money(sum.recovery)}</div>}</div>
         </div>
       )}
       {loading ? <Loading /> : error ? <ErrorBox error={error} retry={() => { acts.reload(); pays.reload(); tx.reload() }} /> : monthRows.length === 0 && detailRows.length === 0 ? (
@@ -116,18 +130,22 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
         <div className="stack">
           <div className="mem-card" style={{ padding: 0, overflow: 'hidden' }}>
             <div className="day-head"><b>{onRange ? `Tổng ${monthLabel(ym).toLowerCase()} theo nguồn tiền` : 'Tổng cả kỳ theo nguồn tiền'}</b><span className="mem-caption">{vnDate(sumRange.from)} → {vnDate(sumRange.to)}</span></div>
-            <div className="table-wrap"><table className="tbl">
-              <thead><tr><th>Nguồn</th><th className="num">DT POS</th><th className="num">DT CH</th><th className="num">Chênh</th><th className="num">Số dòng lệch</th><th className="num">Truy thu</th></tr></thead>
-              <tbody>{bySrc.map((c) => {
-                const d = c.pos - c.amount
-                return (
-                  <tr key={c.src}>
-                    <td><b>{SRC_LABEL[c.src as Src] ?? c.src}</b></td><td className="num">{money(c.pos)}</td><td className="num">{money(c.amount)}</td>
-                    <td className={`num ${d > 0 ? 'neg' : ''}`}><b>{d > 0 ? `Thiếu ${num(d)}đ` : d < 0 ? `Dư ${num(-d)}đ` : 'Khớp'}</b></td>
-                    <td className="num">{c.offN || '—'}</td><td className="num">{c.recovery ? money(c.recovery) : '—'}</td>
-                  </tr>
-                )
-              })}</tbody>
+            <div className="table-wrap"><table className="tbl hc">
+              <thead><tr><th>Nguồn</th><th className="num">DT POS</th><th className="num">DT CH</th><th className="num">Lệch CH</th><th className="num">DT kế toán</th><th className="num">Lệch KT</th><th className="num">Số dòng lệch</th></tr></thead>
+              <tbody>{bySrc.map((c) => (
+                <tr key={c.src}>
+                  <td><b>{SRC_LABEL[c.src as Src] ?? c.src}</b></td><td className="num">{money(c.pos)}</td><td className="num">{money(c.amount)}</td>
+                  <td className={`num ${diffTone(c.pos - c.amount)}`}><b>{diffText(c.pos - c.amount)}</b></td>
+                  <td className="num">{acctText(null)}</td><td className="num">{acctText(null)}</td>
+                  <td className="num">{c.offN || '—'}</td>
+                </tr>
+              ))}</tbody>
+              <tfoot><tr>
+                <td><b>Cả tháng</b></td><td className="num"><b>{money(sum.pos)}</b></td><td className="num"><b>{money(sum.amount)}</b></td>
+                <td className={`num ${diffTone(sum.pos - sum.amount)}`}><b>{diffText(sum.pos - sum.amount)}</b></td>
+                <td className="num">{acctText(null)}</td><td className="num">{acctText(null)}</td>
+                <td className="num">{sum.offN || '—'}</td>
+              </tr></tfoot>
             </table></div>
           </div>
           <div className="spread" style={{ marginTop: 8 }}>
@@ -144,23 +162,34 @@ export function ActualsPanel({ range, branchId, onRange }: { range: Range; branc
             return (
               <div key={d.date} className="day-card">
                 <button type="button" className="day-head day-toggle" aria-expanded={isOpen} onClick={toggle}>
-                  <div><b>{isOpen ? '▾' : '▸'} {d.label}</b></div>
-                  <div className="day-sum">
-                    <span>DT POS <b>{money(d.pos)}</b></span>
-                    <span>DT CH <b>{money(d.amount)}</b></span>
-                    {d.offN > 0 ? <span className="mem-tag mem-tag-danger">{d.offN} dòng lệch</span> : <span className="mem-tag mem-tag-success">Khớp hết</span>}
-                  </div>
+                  <span className="day-src">{isOpen ? '▾' : '▸'} {d.label}</span>
+                  <span className="day-sum">
+                    <span className="ds"><span className="cap">DT POS</span><b>{money(d.pos)}</b></span>
+                    <span className="ds"><span className="cap">DT CH</span><b>{money(d.amount)}</b></span>
+                    <span className={`ds ds-diff day-diff ${diffTone(d.pos - d.amount)}`}>{diffText(d.pos - d.amount)}</span>
+                    <span className="ds ds-kt"><span className="cap">DT kế toán</span>{acctText(null)}</span>
+                    <span className="ds ds-tag">
+                      {d.due > 0 ? <span className="mem-tag mem-tag-danger">Truy thu {money(d.due)}</span> : d.offN > 0 ? <span className="mem-tag mem-tag-warning">{d.offN} dòng lệch</span> : <span className="mem-tag mem-tag-success">Khớp hết</span>}
+                    </span>
+                  </span>
                 </button>
+                {isOpen && (
+                  <div className="day-grid day-cols" aria-hidden="true">
+                    <span>Nguồn</span><span>DT POS</span><span>DT CH</span><span>Lệch CH</span><span>DT kế toán</span><span>Lệch KT</span><span />
+                  </div>
+                )}
                 {isOpen && d.items.map(({ a, pos, diff, short, off }) => {
                   const over = diff < 0
                   const needs = off || a.explain || a.recovery > 0
                   return (
                     <div key={a.id} className={`day-row ${short ? 'bad' : ''}`}>
-                      <div className="day-main">
+                      <div className="day-main day-grid">
                         <span className="day-src">{SRC_LABEL[a.source as Src] ?? a.source}{a.date_from !== a.date_to && <span className="mem-caption"> · {vnDate(a.date_from)} → {vnDate(a.date_to)}</span>}</span>
-                        <span className="num day-n"><span className="mem-caption">DT POS</span> {money(pos)}</span>
-                        <span className="num day-n"><span className="mem-caption">DT CH</span> <b>{money(a.amount)}</b></span>
-                        <span className={`day-diff ${short ? 'neg' : over ? 'pos' : ''}`}>{short ? `Thiếu ${num(diff)}đ` : over ? `Dư ${num(-diff)}đ` : 'Khớp'}</span>
+                        <span className="num day-n c-pos"><span className="cap">DT POS</span> {money(pos)}</span>
+                        <span className="num day-n c-ch"><span className="cap">DT CH</span> <b>{money(a.amount)}</b></span>
+                        <span className={`day-diff c-d1 ${short ? 'neg' : over ? 'pos' : ''}`}>{diffText(diff)}</span>
+                        <span className="num day-n c-kt"><span className="cap">DT kế toán</span> {acctText(null)}</span>
+                        <span className="day-diff c-d2">{acctText(null)}</span>
                         <span className="day-act">
                           {a.photo_path && <button className="mem-btn mem-btn-sm" onClick={() => void openPhoto(a.photo_path!)}>Ảnh</button>}
                           <button className="mem-btn mem-btn-sm" onClick={() => setEditing(a)}>Sửa</button>
