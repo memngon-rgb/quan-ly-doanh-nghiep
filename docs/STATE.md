@@ -5,7 +5,7 @@ Nhánh `claude/practical-fermat-30sj9h` (đã push, chưa gộp main): thêm đ�
 ## Đang làm dở
 - `src/modules/finance/reconLogic.ts:71` — ngày bán của tiền Xanh SM. Tiếp: kiểm với sao kê (cần xác nhận), rồi lùi 1 ngày như nhánh Grab.
 - `src/modules/payables/inventory.ts:20` — đọc file công nợ Inventory. Tiếp: nhập một file thật ở tab "Còn nợ", so tổng nợ, gắn người nhận còn thiếu.
-- `apps-script/MEM_WEB_SYNC.gs:25` — đưa doanh thu D5 lên web. Tiếp: dán vào Apps Script, đặt Script Properties, chạy thử 2 lượt.
+- `apps-script/MEM_WEB_SYNC.gs` — D5 lên web (đã chạy tự động mỗi sáng ~8h13). 18/12: thêm ghi bán theo món (`fin_item_sales`, trang Food cost). Tiếp: chủ dán lại CẢ tệp vào Apps Script.
 - `src/modules/debts/logic.ts:3` — Tổng nợ. Tiếp: chốt khoản chi hộ chưa hoàn, rồi lập lịch trả theo dòng tiền.
 - `src/modules/store/StoreHub.tsx:76` — Kiểm hàng mới có khung trống. Tiếp: xin mẫu phiếu, dựng form và migration.
 - `src/modules/finance/PnL.tsx:13` — P&L theo khung mới. Tiếp: chờ đủ chi phí và đối soát xong.
@@ -58,6 +58,12 @@ Chủ KHÔNG nhập tay sao kê VietinBank eFAST nữa. Mail eFAST → Apps Scri
 - Chi phí bếp tổng, văn phòng phân bổ cho cửa hàng còn hoạt động trong kỳ.
 - Thiết kế ráp vào màn hình đang có: thêm bước duyệt mới làm rườm rà.
 - D5 sync dùng file và hàm mới, không tạo trigger mới: tránh ảnh hưởng luồng đang chạy.
+
+## Sự cố D5 theo món (18/12/2026)
+- Triệu chứng: Food cost % trống từ 15/12; doanh thu, kênh, PTTT vẫn lên đủ mỗi ngày.
+- Nguyên nhân: phần ghi theo món (RPC `ingest_d05_items`, script "D05_items_to_supabase") chỉ nằm trong Apps Script, không có trong repo. Đêm 16/12 dán bản repo (thêm PTTT) đè mất nó.
+- Sửa: gộp vào `MEM_WEB_SYNC.gs` (xoá rồi chèn theo ngày + chi nhánh, đọc lại đối chiếu); khoá nhật ký đổi `WEB_DA_GHI_V2` để 7 ngày gần nhất tự ghi lại. Đã bù 15–17/12 trực tiếp, cộng món khớp từng đồng với doanh thu web.
+- Luật: Apps Script chỉ được dán từ repo; không sửa riêng trong Apps Script.
 
 ## Đã thử và loại
 - Upsert với `onConflict` khi lưu: PostgREST báo lỗi, đổi sang kiểm trước rồi chèn.
