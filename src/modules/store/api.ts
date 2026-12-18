@@ -213,6 +213,18 @@ export async function saveHandover(h: HandoverDraft): Promise<void> {
   if (error) throw error
 }
 
+/** Xoá phiếu chưa bàn giao (status 'counted'); phiếu đã bàn giao thì không xoá được. */
+export async function deleteHandover(id: string): Promise<void> {
+  if (isDemo) {
+    const rows = loadTable<CashHandover>('store_cash_handovers', () => [])
+    saveTable('store_cash_handovers', rows.filter((x) => !(x.id === id && x.status === 'counted')))
+    return
+  }
+  const { data, error } = await sb().from('store_cash_handovers').delete().eq('id', id).eq('status', 'counted').select('id')
+  if (error) throw error
+  if (!data?.length) throw new Error('Không xoá được: phiếu đã bàn giao, hoặc Supabase chưa chạy 0041_cash_delete.sql.')
+}
+
 /** Quản lý vận hành xác nhận đã nhận tiền và ghi tiền đi đâu (nộp ngân hàng / tạm ứng bếp tổng). */
 /** Thu ngân xác nhận đã bàn giao tiền của phiếu cho quản lý vận hành. */
 export async function handOverSlip(id: string): Promise<void> {

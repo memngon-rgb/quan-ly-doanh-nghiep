@@ -1,6 +1,6 @@
 /**
  * MEM_WEB_SYNC.gs — đưa doanh thu D5 lên web Mềm Workspace
- * (Supabase cvzbpqhncnygmdndliks, bảng fin_daily_sales và fin_daily_channels).
+ * (Supabase cvzbpqhncnygmdndliks, bảng fin_daily_sales, fin_daily_channels và fin_daily_payments).
  *
  * Đây là TỆP MỚI, không sửa hàm cũ nào. Không tạo trigger mới:
  * thêm đúng 1 dòng vào cuối hàm memOS2_runV04 (trigger 15 phút đang chạy):
@@ -20,9 +20,10 @@
  *   orders = số hoá đơn khác nhau (kể cả hoá đơn 0đ, giống A02)
  *   kênh = cột "Nguồn" giữ nguyên tên (TẠI CHỖ, GRAB, SHOPEEFOOD NEW…) giống B03
  *   discount của kênh = Giảm giá + Chiết khấu (giống B03)
+ *   PTTT = cột "PTTT" giữ nguyên tên (Tiền mặt, Momo QR đa năng, Grab Moca…), cộng "Tổng tiền", đếm hoá đơn
+ *     (đã đối chiếu với báo cáo PTTT iPOS ngày 13–14/12/2026: khớp từng đồng, từng hoá đơn)
  *   Không đọc, không ghi "Tên khách" và "Số điện thoại".
  */
-// TODO(handoff): Đưa doanh thu D5 lên web mỗi sáng — chưa chạy trên server Apps Script (tính đến 12/12/2026) — dán file vào project D5 Collector, đặt SB_WEB_KEY và SB_WEB_BAT, thêm dòng memWEB_tuDong() vào memOS2_runV04, chạy memWEB_thu2Luot để kiểm không trùng
 
 var MEMWEB = {
   URL: 'https://cvzbpqhncnygmdndliks.supabase.co',
@@ -103,7 +104,7 @@ function memWEB_ghiNgay_(ngay, file) {
     if (!tenCH.length) return { ok: true, msg: 'D5 ' + ngay + ': nghỉ bán (file rỗng), không ghi gì lên web' };
 
     var branches = memWEB_get_('branches?select=id,name');
-    var sales = [], chans = [], idCH = {};
+    var sales = [], chans = [], pays = [], idCH = {};
     for (var i = 0; i < tenCH.length; i++) {
       var id = memWEB_khopChiNhanh_(tenCH[i], branches);
       if (!id) return { ok: false, msg: 'D5 ' + ngay + ': không tìm thấy chi nhánh trên web cho "' + tenCH[i] + '", chưa ghi' };
@@ -120,9 +121,14 @@ function memWEB_ghiNgay_(ngay, file) {
         chans.push({ branch_id: id, sale_date: ngay, channel: ch, orders: c.orders, guests: c.guests, commission: c.commission,
           discount: c.discount, withholding_tax: c.withholding_tax, net: c.net, gross: c.gross, source: MEMWEB.NGUON });
       }
+      for (var pm in s.pays) {
+        if (!s.pays[pm].amount && !s.pays[pm].orders) continue;
+        pays.push({ branch_id: id, pay_date: ngay, method: pm, orders: s.pays[pm].orders, amount: s.pays[pm].amount, source: MEMWEB.NGUON });
+      }
     }
     memWEB_upsert_('fin_daily_sales', 'branch_id,sale_date', sales);
     memWEB_upsert_('fin_daily_channels', 'branch_id,sale_date,channel', chans);
+    memWEB_upsert_('fin_daily_payments', 'branch_id,pay_date,method', pays);
 
     // Tự đối chiếu: đọc lại từ web, so với số vừa tính
     var w = memWEB_docWeb_(ngay), sai = [];
@@ -133,6 +139,9 @@ function memWEB_ghiNgay_(ngay, file) {
       var net = 0, ord = 0;
       w.channels.forEach(function (r) { if (r.branch_id === id) { net += r.net; ord += r.orders; } });
       if (Math.abs(net - s.revenue) >= 1 || ord !== s.orders) sai.push(ten + ' (theo kênh: web ' + net + 'đ/' + ord + ' HĐ, D5 ' + s.revenue + 'đ/' + s.orders + ' HĐ)');
+      var pSum = 0;
+      w.payments.forEach(function (r) { if (r.branch_id === id) pSum += r.amount; });
+      if (Math.abs(pSum - s.revenue) >= 1) sai.push(ten + ' (theo PTTT: web ' + pSum + 'đ, D5 ' + s.revenue + 'đ)');
     });
     if (sai.length) return { ok: false, msg: 'D5 ' + ngay + ' đã ghi nhưng đọc lại thấy lệch: ' + sai.join('; ') };
 
@@ -146,7 +155,7 @@ function memWEB_ghiNgay_(ngay, file) {
 // ---------------- tính số từ D5 (hàm thuần, không gọi Google) ----------------
 function memWEB_tinh_(sheets, ngay) {
   var COT = {
-    store: 'cua hang', bill: 'hoa don', nguon: 'nguon', ngay: 'ngay',
+    store: 'cua hang', bill: 'hoa don', nguon: 'nguon', ngay: 'ngay', pttt: 'pttt',
     gross: 'thanh tien', giam: 'giam gia', ck: 'chiet khau', mkt: 'phi ho tro marketing', phieu: 'phieu giam gia',
     thue: 'thue', ktt: 'khau tru thue', ggvat: 'giam gia vat', hh: 'hoa hong', khach: 'so khach', tong: 'tong tien',
   };
@@ -167,13 +176,17 @@ function memWEB_tinh_(sheets, ngay) {
       var n = function (key) { var v = parseFloat(row[idx[key]]); return isNaN(v) ? 0 : v; };
       var s = stores[ten] || (stores[ten] = memWEB_rong_(true));
       var c = s.channels[ch] || (s.channels[ch] = memWEB_rong_(false));
+      var pt = String(row[idx.pttt]).trim() || 'Khác';
+      var py = s.pays[pt] || (s.pays[pt] = { orders: 0, amount: 0 });
+      py.amount += n('tong');
       s.gross += n('gross'); s.discount += n('giam'); s.merchant_discount += n('ck'); s.marketing_fee += n('mkt');
       s.voucher += n('phieu'); s.withholding_tax += n('ktt'); s.vat_discount += n('ggvat'); s.commission += n('hh');
       s.vat += n('thue'); s.revenue += n('tong');
       c.gross += n('gross'); c.discount += n('giam') + n('ck'); c.commission += n('hh'); c.withholding_tax += n('ktt'); c.net += n('tong');
       tongFile += n('tong');
       var key = ten + '|' + bill;
-      if (!bills[key]) { bills[key] = { ch: ch, khach: 0 }; s.orders++; c.orders++; }
+      if (!bills[key]) { bills[key] = { ch: ch, khach: 0, pt: {} }; s.orders++; c.orders++; }
+      if (!bills[key].pt[pt]) { bills[key].pt[pt] = 1; py.orders++; }
       bills[key].khach = Math.max(bills[key].khach, n('khach'));
     }
   }
@@ -186,6 +199,9 @@ function memWEB_tinh_(sheets, ngay) {
     memWEB_lamTron_(s2);
     for (var ch2 in s2.channels) { memWEB_lamTron_(s2.channels[ch2]); net += s2.channels[ch2].net; ord += s2.channels[ch2].orders; }
     if (Math.abs(net - s2.revenue) >= 10 || ord !== s2.orders) return { loi: t + ': cộng các kênh ' + net + 'đ/' + ord + ' HĐ khác tổng ' + s2.revenue + 'đ/' + s2.orders + ' HĐ' };
+    var ptSum = 0;
+    for (var pt2 in s2.pays) { memWEB_lamTron_(s2.pays[pt2]); ptSum += s2.pays[pt2].amount; }
+    if (Math.abs(ptSum - s2.revenue) >= 10) return { loi: t + ': cộng các PTTT ' + ptSum + 'đ khác tổng ' + s2.revenue + 'đ' };
     tongCH += s2.revenue;
   }
   if (Math.abs(tongCH - tongFile) >= 10000) return { loi: 'tổng các cửa hàng ' + tongCH + 'đ khác tổng file ' + Math.round(tongFile) + 'đ' };
@@ -194,7 +210,7 @@ function memWEB_tinh_(sheets, ngay) {
 
 function memWEB_rong_(laCH) {
   var o = laCH
-    ? { revenue: 0, orders: 0, guests: 0, gross: 0, discount: 0, merchant_discount: 0, marketing_fee: 0, voucher: 0, withholding_tax: 0, vat_discount: 0, commission: 0, vat: 0, channels: {} }
+    ? { revenue: 0, orders: 0, guests: 0, gross: 0, discount: 0, merchant_discount: 0, marketing_fee: 0, voucher: 0, withholding_tax: 0, vat_discount: 0, commission: 0, vat: 0, channels: {}, pays: {} }
     : { orders: 0, guests: 0, commission: 0, discount: 0, withholding_tax: 0, net: 0, gross: 0 };
   return o;
 }
@@ -291,7 +307,8 @@ function memWEB_upsert_(bang, khoa, rows) {
 function memWEB_docWeb_(ngay) {
   var s = memWEB_get_('fin_daily_sales?sale_date=eq.' + ngay + '&select=branch_id,revenue,orders,gross,commission,vat,source&order=branch_id');
   var c = memWEB_get_('fin_daily_channels?sale_date=eq.' + ngay + '&select=branch_id,channel,orders,net,gross,commission,discount,source&order=branch_id,channel');
-  return { sales: s, channels: c };
+  var p = memWEB_get_('fin_daily_payments?pay_date=eq.' + ngay + '&select=branch_id,method,orders,amount,source&order=branch_id,method');
+  return { sales: s, channels: c, payments: p };
 }
 
 // ---------------- tiện ích ngày, tiền ----------------
@@ -309,5 +326,5 @@ function memWEB_tien_(v) { return String(Math.round(v)).replace(/\B(?=(\d{3})+(?
 /*
  * Nếu gặp lỗi 42501 (thiếu quyền), chạy 1 lần trong SQL Editor của project WEB:
  *   grant select on public.branches to service_role;
- *   grant select, insert, update on public.fin_daily_sales, public.fin_daily_channels to service_role;
+ *   grant select, insert, update on public.fin_daily_sales, public.fin_daily_channels, public.fin_daily_payments to service_role;
  */

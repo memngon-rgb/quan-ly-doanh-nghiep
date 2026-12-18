@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { isDemo, supabase } from './supabase'
 import { listBranches, loadAccess } from './api'
@@ -41,20 +41,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setBranches((await listBranches()).filter((b) => b.is_active))
   }, [])
 
+  // Người dùng đã nạp quyền xong; dùng để bỏ qua các lần Supabase báo lại cùng một người
+  const loadedUser = useRef<string | null>(null)
+
   const hydrate = useCallback(async (userId: string) => {
     try {
       const a = await loadAccess(userId)
       if (!a || !a.profile.is_active) {
+        loadedUser.current = null
         setBlocked(true)
         setAccess(null)
         return
       }
+      loadedUser.current = userId
       setBlocked(false)
       setAccess(a)
       await reloadBranches()
     } catch (e) {
       console.error(e)
-      setBlocked(true)
+      // Lỗi mạng khi đang dùng dở (vd quay lại tab trên điện thoại): giữ nguyên trang, không khoá
+      if (loadedUser.current !== userId) setBlocked(true)
     }
   }, [reloadBranches])
 
@@ -71,9 +77,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (alive) setLoading(false)
     })
     const { data: sub } = supabase!.auth.onAuthStateChange((_evt, s) => {
-      setSession(s)
-      if (s) void hydrate(s.user.id)
-      else { setAccess(null); setBlocked(false) }
+      // Chuyển tab rồi quay lại, Supabase làm mới phiên và báo lại: cùng người thì không nạp lại,
+      // tránh dựng lại trang làm mất số đang nhập dở
+      setSession((cur) => (s && cur?.user.id === s.user.id ? cur : s))
+      if (s) { if (loadedUser.current !== s.user.id) void hydrate(s.user.id) }
+      else { loadedUser.current = null; setAccess(null); setBlocked(false) }
     })
     return () => { alive = false; sub.subscription.unsubscribe() }
   }, [hydrate])

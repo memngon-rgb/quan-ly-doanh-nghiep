@@ -12,6 +12,7 @@ import { startMobileTables } from './mobileTables'
 
 /** Thứ tự các nhóm trong thanh bên ('' = mục đứng riêng ở trên cùng). Nhóm lạ tự xếp ngay trước Quản trị. */
 const GROUP_ORDER = ['', 'Dòng tiền', 'Chi phí & công nợ', 'Phân tích', 'Báo cáo cửa hàng', 'Kho', 'Marketing', 'Quản trị']
+const NAV_OPEN_KEY = 'mem.nav.open'
 
 export function Layout({ modules }: { modules: AppModule[] }) {
   const { access, can, signOut, branches } = useAuth()
@@ -28,6 +29,12 @@ export function Layout({ modules }: { modules: AppModule[] }) {
   const items = modules.flatMap((m) => m.nav.filter((n) => can(n.perm)).map((n) => ({ ...n, group: n.group ?? m.title })))
   const rank = (g: string) => { const i = GROUP_ORDER.indexOf(g); return i >= 0 ? i : GROUP_ORDER.indexOf('Quản trị') - 0.5 }
   const groups = [...new Set(items.map((i) => i.group))].sort((a, b) => rank(a) - rank(b))
+  // Máy tính: mỗi nhóm thu gọn, bấm tên nhóm mới xổ mục con; nhóm đang mở trang luôn xổ sẵn
+  const activeGroup = items.find((n) => n.path === loc.pathname)?.group
+  const [open, setOpen] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(NAV_OPEN_KEY) ?? '[]') as string[] } catch { return [] } })
+  useEffect(() => { if (activeGroup && !open.includes(activeGroup)) setOpen((o) => [...o, activeGroup]) }, [activeGroup]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(open)) }, [open])
+  const toggle = (g: string) => setOpen((o) => (o.includes(g) ? o.filter((x) => x !== g) : [...o, g]))
 
   return (
     <div className="mem-app">
@@ -42,9 +49,14 @@ export function Layout({ modules }: { modules: AppModule[] }) {
         </div>
         {groups.map((g) => (
           <div key={g || 'top'} style={{ display: 'contents' }}>
-            {g && <div className="nav-group">{g}</div>}
+            {g && (
+              <button type="button" className={`nav-group${open.includes(g) ? ' open' : ''}${g === activeGroup ? ' has-active' : ''}`} aria-expanded={open.includes(g)} onClick={() => toggle(g)}>
+                <span>{g}</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+            )}
             {items.filter((n) => n.group === g).map((n) => (
-              <NavLink key={n.path} to={n.path} end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}${items.indexOf(items.find((x) => x.path === n.path)!) >= 4 ? ' extra' : ''}`}>
+              <NavLink key={n.path} to={n.path} end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}${items.indexOf(items.find((x) => x.path === n.path)!) >= 4 ? ' extra' : ''}${g && !open.includes(g) ? ' folded' : ''}`}>
                 {n.icon}
                 <span>{n.label}</span>
               </NavLink>

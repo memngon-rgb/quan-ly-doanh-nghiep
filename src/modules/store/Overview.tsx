@@ -65,6 +65,7 @@ function OpenWork() {
     <div className="stack">
       <div className="section-title ss-head">Việc đang mở</div>
       {!loading && total === 0 && <div className="alert good"><div><span className="t">Không có việc nào đang mở.</span> Mọi thứ đã được xử lý.</div></div>}
+      <div className="ov-2 ov-work">
 
       <div className="mem-card stack">
         <div className="spread">
@@ -91,15 +92,15 @@ function OpenWork() {
           <button className="mem-btn mem-btn-primary" onClick={() => navigate('/store/sales', { state: { tab: 'close' } })}>Mở Sổ thu ngân</button>
         </div>
         <div className="mem-caption">14 ngày gần đây đã có doanh thu iPOS nhưng cửa hàng chưa ghi sổ thu ngân.</div>
-        {gaps.loading ? <Loading /> : gaps.error ? <ErrorBox error={gaps.error} retry={gaps.reload} /> : !gaps.data?.length ? <Empty title="Đã khai đủ các ngày" /> : gaps.data.map((g) => (
-          <div key={`${g.branch}|${g.date}`} className="list-item"><div><b>{name.get(g.branch) ?? '—'}</b> · {vnDate(g.date)}</div><span className="mem-tag mem-tag-warning">Chưa khai</span></div>
+        {gaps.loading ? <Loading /> : gaps.error ? <ErrorBox error={gaps.error} retry={gaps.reload} /> : !gaps.data?.length ? <Empty title="Đã ghi đủ các ngày" /> : gaps.data.map((g) => (
+          <div key={`${g.branch}|${g.date}`} className="list-item"><div><b>{name.get(g.branch) ?? '—'}</b> · {vnDate(g.date)}</div><span className="mem-tag mem-tag-warning">Chưa ghi</span></div>
         ))}
       </div>
 
       <div className="mem-card stack">
         <div className="spread">
           <div className="section-title">Đối soát cần giải trình {recon.data ? `(${recon.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store/sales', { state: { tab: 'close' } })}>Mở Sổ thu ngân</button>
+          <button className="mem-btn" onClick={() => navigate('/store/recon')}>Mở Đối soát cửa hàng</button>
         </div>
         <div className="mem-caption">Trong 60 ngày gần đây: khoản khai lệch số POS mà chưa giải trình, và khoản truy thu chưa thu.</div>
         {recon.loading ? <Loading /> : recon.error ? <ErrorBox error={recon.error} retry={recon.reload} /> : !recon.data?.length ? <Empty title="Không có khoản nào cần giải trình" /> : recon.data.map(({ a, diff, off }) => (
@@ -130,8 +131,8 @@ function OpenWork() {
 
       <div className="mem-card stack">
         <div className="spread">
-          <div className="section-title">Đánh giá xấu, sự cố food app & Google {reviews.data ? `(${reviews.data.length})` : ''}</div>
-          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: 'review' } })}>Mở Đánh giá food app & Google</button>
+          <div className="section-title">Đánh giá xấu, sự cố {reviews.data ? `(${reviews.data.length})` : ''}</div>
+          <button className="mem-btn" onClick={() => navigate('/store/reviews', { state: { tab: reviews.data?.some((r) => r.channel !== 'gmap') ? 'food' : 'google' } })}>Mở Đánh giá</button>
         </div>
         {reviews.loading ? <Loading /> : reviews.error ? <ErrorBox error={reviews.error} retry={reviews.reload} /> : !reviews.data?.length ? <Empty title="Không có đánh giá xấu hay sự cố 14 ngày qua" /> : reviews.data.map((r) => (
           <div key={r.id} className="list-item">
@@ -142,6 +143,7 @@ function OpenWork() {
         ))}
       </div>
 
+      </div>
       {adding && <IssueForm onClose={() => setAdding(false)} onSaved={() => { toast('Đã thêm vấn đề'); issues.reload() }} />}
       {closing && <CloseForm issue={closing} onClose={() => setClosing(null)} onSaved={() => { toast('Đã đóng vấn đề'); issues.reload() }} />}
     </div>

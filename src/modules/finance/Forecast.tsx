@@ -1,7 +1,8 @@
 import { BranchSelect } from '../../core/BranchSelect'
+import { MonthNav } from '../../core/DateRange'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../../core/auth'
-import { money, monthLabel, monthRange, num, pct, shiftMonth, thisMonth, short } from '../../core/format'
+import { money, monthLabel, monthRange, num, pct, thisMonth, short } from '../../core/format'
 import { Empty, ErrorBox, Loading, MoneyInput, PageHead, errText, useToast } from '../../core/ui'
 import { removeForecast, saveForecast } from './api'
 import { buildForecast, simulate } from './calc'
@@ -55,9 +56,7 @@ export default function Forecast() {
         controls={
           <>
             <div className="row">
-              <button className="mem-btn mem-btn-sm" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Tháng trước">‹</button>
-              <b>{monthLabel(month)}</b>
-              <button className="mem-btn mem-btn-sm" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Tháng sau">›</button>
+              <MonthNav value={month} onChange={setMonth} />
             </div>
             <BranchSelect />
           </>

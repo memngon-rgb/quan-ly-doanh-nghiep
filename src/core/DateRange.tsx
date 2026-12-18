@@ -3,6 +3,48 @@ import { addDays, monthRange, pad, shiftMonth, today, vnDate } from './format'
 
 export interface Range { from: string; to: string }
 
+/** Năm chọn được: 10 năm trước đến 10 năm sau năm nay */
+const YEAR_SPAN = 10
+export function yearOptions(): number[] {
+  const y = Number(today().slice(0, 4))
+  return Array.from({ length: YEAR_SPAN * 2 + 1 }, (_, i) => y - YEAR_SPAN + i)
+}
+const clampYm = (ym: string) => {
+  const ys = yearOptions()
+  const lo = `${ys[0]}-01`, hi = `${ys[ys.length - 1]}-12`
+  return ym < lo ? lo : ym > hi ? hi : ym
+}
+
+/** Hai ô chọn Tháng và Năm (yyyy-mm). */
+export function MonthYearSelect({ value, onChange }: { value: string; onChange: (ym: string) => void }) {
+  const [y, m] = value.split('-')
+  const ys = yearOptions()
+  if (!ys.includes(Number(y))) ys.push(Number(y))
+  return (
+    <span className="ym-sel">
+      <select className="input" aria-label="Tháng" value={m} onChange={(e) => onChange(`${y}-${e.target.value}`)}>
+        {Array.from({ length: 12 }, (_, i) => <option key={i} value={pad(i + 1)}>Tháng {i + 1}</option>)}
+      </select>
+      <select className="input" aria-label="Năm" value={Number(y)} onChange={(e) => onChange(`${e.target.value}-${m}`)}>
+        {ys.sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
+      </select>
+    </span>
+  )
+}
+
+/** Thanh chọn tháng: ‹ [Tháng][Năm] ›, trong khoảng 10 năm trước và sau năm nay. */
+export function MonthNav({ value, onChange }: { value: string; onChange: (ym: string) => void }) {
+  const go = (ym: string) => onChange(clampYm(ym))
+  const ys = yearOptions()
+  return (
+    <span className="ym-nav">
+      <button type="button" className="mem-btn mem-btn-sm" onClick={() => go(shiftMonth(value, -1))} disabled={value <= `${ys[0]}-01`} aria-label="Tháng trước">‹</button>
+      <MonthYearSelect value={value} onChange={go} />
+      <button type="button" className="mem-btn mem-btn-sm" onClick={() => go(shiftMonth(value, 1))} disabled={value >= `${ys[ys.length - 1]}-12`} aria-label="Tháng sau">›</button>
+    </span>
+  )
+}
+
 const KEY = 'qltc-range'
 
 /** Dạng lưu: thêm ngày lưu để biết khoảng có đang "tính đến hôm nay" hay không */
@@ -78,7 +120,6 @@ function Month({ ym, pick, value, onPick }: { ym: string; pick: string | null; v
   const hi = pick ?? value.to
   return (
     <div className="drp-month">
-      <div className="drp-title">Tháng {m} {y}</div>
       <div className="drp-grid">
         {WEEK.map((w) => <div key={w} className="drp-dow">{w}</div>)}
         {Array.from({ length: lead }, (_, i) => <div key={`b${i}`} />)}
@@ -103,6 +144,8 @@ export function DateRangePicker({ value, onChange }: { value: Range; onChange: (
   const [view, setView] = useState(value.from.slice(0, 7))
   const [pick, setPick] = useState<string | null>(null)
   const [alignRight, setAlignRight] = useState(false)
+  // điện thoại: dời khung lịch về sát mép trái màn hình (cách 16px) để không bị cắt
+  const [shiftLeft, setShiftLeft] = useState<number | null>(null)
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -119,7 +162,9 @@ export function DateRangePicker({ value, onChange }: { value: Range; onChange: (
       setView(value.from.slice(0, 7))
       // Nút nằm nửa bên phải màn hình thì mở lịch về phía trái để không bị cắt mất
       const r = ref.current?.getBoundingClientRect()
-      setAlignRight(!!r && r.left + 460 > window.innerWidth)
+      const narrow = window.innerWidth < 600
+      setShiftLeft(narrow && r ? 16 - r.left : null)
+      setAlignRight(!narrow && !!r && r.left + 460 > window.innerWidth)
     }
     setOpen(!open)
     setPick(null)
@@ -141,16 +186,15 @@ export function DateRangePicker({ value, onChange }: { value: Range; onChange: (
         <span>{vnDate(value.from)} - {vnDate(value.to)}</span>
       </button>
       {open && (
-        <div className={`drp-pop${alignRight ? ' right' : ''}`} role="dialog" aria-label="Chọn khoảng ngày">
+        <div className={`drp-pop${alignRight ? ' right' : ''}`} style={shiftLeft === null ? undefined : { left: shiftLeft, right: 'auto', width: 'calc(100vw - 32px)' }} role="dialog" aria-label="Chọn khoảng ngày">
           <div className="drp-side">
             {PRESETS.map((p) => <button key={p.label} type="button" className="drp-preset" onClick={() => apply(p.get())}>{p.label}</button>)}
           </div>
           <div className="drp-cals">
             <div className="drp-nav">
-              <button type="button" className="mem-btn mem-btn-sm" onClick={() => setView(shiftMonth(view, -1))} aria-label="Tháng trước">‹</button>
-              <span className="mem-caption">{pick ? 'Chọn ngày cuối' : 'Chọn ngày đầu'}</span>
-              <button type="button" className="mem-btn mem-btn-sm" onClick={() => setView(shiftMonth(view, 1))} aria-label="Tháng sau">›</button>
+              <MonthNav value={view} onChange={setView} />
             </div>
+            <div className="mem-caption drp-hint">{pick ? 'Chọn ngày cuối' : 'Chọn ngày đầu'}</div>
             <div className="drp-months">
               <Month ym={view} pick={pick} value={value} onPick={onPick} />
             </div>

@@ -15,7 +15,12 @@ export const chLabel = (k: string) => CHANNELS.find((c) => c.key === k)?.label ?
 /** Đánh giá Google chỉ theo dõi ở CN Cửu Long. */
 export const GOOGLE = 'gmap'
 const hasGoogle = (branchName = '') => /cửu long/i.test(branchName)
-export const channelsFor = (branchName?: string) => CHANNELS.filter((c) => c.key !== GOOGLE || hasGoogle(branchName))
+export const channelsFor = (branchName?: string, scope?: Scope) => CHANNELS.filter((c) => (c.key !== GOOGLE || hasGoogle(branchName)) && inScope(c.key, scope))
+/** Trang Đánh giá chia hai phần: Google Maps và các app giao đồ ăn. */
+export type Scope = 'google' | 'food'
+export const inScope = (ch: string, scope?: Scope) => !scope || (scope === 'google' ? ch === GOOGLE : ch !== GOOGLE)
+/** Phần Google chỉ có ở cửa hàng theo dõi Google (CN Cửu Long). */
+export const storesFor = <T extends { name: string }>(list: T[], scope?: Scope) => (scope === 'google' ? list.filter((b) => hasGoogle(b.name)) : list)
 const star = (n: number) => n.toFixed(1).replace('.', ',')
 
 /** Điểm Google mới nhất trong kỳ và tổng số đánh giá tăng so với lần ghi đầu kỳ. */
@@ -29,13 +34,13 @@ export function googleTrend(rows: AppReview[]) {
 }
 
 /** Đánh giá khách trên các app giao đồ ăn và Google Maps: mỗi kênh một dòng mỗi ngày. */
-export default function AppReviews({ range }: { range: Range }) {
+export default function AppReviews({ range, scope }: { range: Range; scope?: Scope }) {
   const { branches: all, branchId } = useAuth()
-  const branches = all.filter(isStore)
+  const branches = storesFor(all.filter(isStore), scope)
   const [writing, setWriting] = useState(false)
   const list = useAsync(() => listAppReviews(branchId, range.from, range.to), [branchId, range.from, range.to])
   const name = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
-  const rows = list.data ?? []
+  const rows = (list.data ?? []).filter((r) => inScope(r.channel, scope))
   const good = rows.reduce((s, r) => s + r.good_count, 0)
   const bad = rows.reduce((s, r) => s + r.bad_count, 0)
   const gg = googleTrend(rows)
@@ -45,15 +50,15 @@ export default function AppReviews({ range }: { range: Range }) {
     <div className="stack">
       <div className="spread">
         <span />
-        <button className="mem-btn mem-btn-primary" onClick={() => setWriting(true)} disabled={branches.length === 0}>Báo cáo đánh giá hôm nay</button>
+        <button className="mem-btn mem-btn-primary" onClick={() => setWriting(true)} disabled={branches.length === 0}>{scope === 'google' ? 'Ghi điểm Google hôm nay' : 'Báo cáo đánh giá hôm nay'}</button>
       </div>
-      {rows.length > 0 && (
+      {rows.length > 0 && scope !== 'google' && (
         <div className="mem-grid-2">
           <div className="mem-card"><div className="mem-caption">Đánh giá tốt trong kỳ</div><div className="mem-kpi">{good}</div></div>
           <div className="mem-card"><div className="mem-caption">Đánh giá chưa tốt trong kỳ</div><div className="mem-kpi" style={{ color: bad ? 'var(--mem-danger)' : undefined }}>{bad}</div></div>
         </div>
       )}
-      {gg && (
+      {gg && scope !== 'food' && (
         <div className="mem-grid-2">
           <div className="mem-card"><div className="mem-caption">Điểm Google Maps (CN Cửu Long, ghi ngày {vnDate(gg.date)})</div>
             <div className="mem-kpi">{gg.rating != null ? `${star(gg.rating)} ★` : '—'}</div>
@@ -68,11 +73,11 @@ export default function AppReviews({ range }: { range: Range }) {
       ) : (
         <div className="mem-card">
           <div className="table-wrap"><table className="tbl">
-            <thead><tr><th>Ngày</th><th>Cửa hàng</th><th>Kênh</th><th className="num">Tốt</th><th className="num">Chưa tốt</th><th>Nguyên nhân và xử lý</th><th>Sự cố</th><th /></tr></thead>
+            <thead><tr><th>Ngày</th><th>Cửa hàng</th><th>{scope === 'google' ? 'Điểm Google' : 'Kênh'}</th><th className="num">Tốt</th><th className="num">Chưa tốt</th><th>Nguyên nhân và xử lý</th><th>Sự cố</th><th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td>{vnDate(r.review_date)}</td><td>{name.get(r.branch_id) ?? '—'}</td><td>{chLabel(r.channel)}{r.rating != null && <div className="mem-caption">{star(r.rating)} ★{r.total_count != null ? ` · ${r.total_count} đánh giá` : ''}</div>}</td>
+                  <td>{vnDate(r.review_date)}</td><td>{name.get(r.branch_id) ?? '—'}</td><td>{scope === 'google' ? (r.rating != null ? `${star(r.rating)} ★${r.total_count != null ? ` · ${r.total_count} đánh giá` : ''}` : '—') : <>{chLabel(r.channel)}{r.rating != null && <div className="mem-caption">{star(r.rating)} ★{r.total_count != null ? ` · ${r.total_count} đánh giá` : ''}</div>}</>}</td>
                   {r.no_new ? <td colSpan={2} className="mem-caption">Không có đánh giá mới</td> : <><td className="num">{r.good_count}</td><td className="num">{r.bad_count ? <b style={{ color: 'var(--mem-danger)' }}>{r.bad_count}</b> : 0}</td></>}
                   <td style={{ whiteSpace: 'pre-wrap' }}>{r.note || '—'}</td><td style={{ whiteSpace: 'pre-wrap' }}>{r.incident || '—'}</td>
                   <td><PhotoLinks paths={r.photos} /></td>
@@ -82,7 +87,7 @@ export default function AppReviews({ range }: { range: Range }) {
           </table></div>
         </div>
       )}
-      {writing && <ReviewForm onClose={() => setWriting(false)} onSaved={list.reload} />}
+      {writing && <ReviewForm scope={scope} onClose={() => setWriting(false)} onSaved={list.reload} />}
     </div>
   )
 }
@@ -91,9 +96,9 @@ interface Draft { no_new: boolean; good: string; bad: string; note: string; inci
 const blank = (): Draft => ({ no_new: true, good: '', bad: '', note: '', incident: '', files: [], rating: '', total: '' })
 const numIn = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')))
 
-function ReviewForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+function ReviewForm({ scope, onClose, onSaved }: { scope?: Scope; onClose: () => void; onSaved: () => void }) {
   const { branches: all, branchId } = useAuth()
-  const branches = all.filter(isStore)
+  const branches = storesFor(all.filter(isStore), scope)
   const toast = useToast()
   const [branch, setBranch] = useState(branches.find((b) => b.id === branchId)?.id || branches[0]?.id || '')
   const [date, setDate] = useState(today())
@@ -101,7 +106,7 @@ function ReviewForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const patch = (k: string, p: Partial<Draft>) => setD((x) => ({ ...x, [k]: { ...x[k], ...p } }))
-  const channels = channelsFor(branches.find((b) => b.id === branch)?.name)
+  const channels = channelsFor(branches.find((b) => b.id === branch)?.name, scope)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -134,7 +139,7 @@ function ReviewForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
   }
 
   return (
-    <Modal title="Báo cáo đánh giá food app & Google" onClose={onClose} wide>
+    <Modal title={scope === 'google' ? 'Đánh giá Google hôm nay' : scope === 'food' ? 'Báo cáo đánh giá food app' : 'Báo cáo đánh giá food app & Google'} onClose={onClose} wide>
       <form className="stack" onSubmit={(e) => void submit(e)}>
         <div className="form-grid">
           {branches.length > 1 && <div className="field"><label htmlFor="ar-br">Cửa hàng</label><select id="ar-br" className="input" value={branch} onChange={(e) => setBranch(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>}

@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../core/auth'
 import { ErrorBox, Loading, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { money, num, today, vnDate } from '../../core/format'
 import { DateRangePicker, type Range } from '../../core/DateRange'
 import { checkShiftClose, listRates, listShiftCloses, listShiftHistory, saveShiftClose } from '../finance/api'
 import type { CancelItem, CashItem, ShiftClose, ShiftHistory, ShiftLine, SlipSales } from '../finance/types'
+import { clearDraft, readDraft, writeDraft } from '../../core/draft'
 import { isStore } from './PhotoBits'
 import { shiftDiff } from './shiftDiff'
 
@@ -21,6 +22,12 @@ const DEFAULT_RATES: Record<string, number> = { grab: 0.24538 }
 const SHIFT_LABEL = { morning: 'Ca sáng', evening: 'Ca tối' } as const
 
 type Draft = { pos: number; app: number }
+type Vals = {
+  d: Record<string, Draft>; reasons: Record<string, string>; openFloat: number
+  exp: CashItem[]; inc: CashItem[]; cancels: CancelItem[]; sales: Record<'counter' | 'app', SlipSales>
+}
+type ShiftDraft = { base: string | null; vals: Vals }
+const snapOf = (v: Vals) => JSON.stringify([v.d, v.reasons, v.openFloat, v.exp, v.inc, v.cancels, v.sales])
 
 const NO_SALES: SlipSales = { gross: 0, discount: 0, commission: 0, vat: 0, bills: 0 }
 const SLIPS = [['counter', 'Máy quầy'], ['app', 'Máy app']] as const
@@ -34,7 +41,7 @@ const SALE_ROWS: { key: keyof SlipSales; label: string }[] = [
 const netOf = (v: SlipSales) => v.gross - v.discount - v.commission
 
 export default function ShiftCloseForm() {
-  const { branches, branchId, can } = useAuth()
+  const { branches, branchId, can, access } = useAuth()
   const toast = useToast()
   const stores = useMemo(() => branches.filter(isStore), [branches])
   const [branch, setBranch] = useState(branchId && stores.some((s) => s.id === branchId) ? branchId : stores[0]?.id ?? '')
@@ -61,14 +68,36 @@ export default function ShiftCloseForm() {
   const [editing, setEditing] = useState(false)
   useEffect(() => setEditing(false), [branch, date, shift])
   const readOnly = list.loading || (!!existing && !editing)
-  function load() {
+  // Nháp số đang nhập dở của ca này (mất trang khi chuyển app trên điện thoại vẫn còn)
+  const draftKey = `shift:${access?.profile.id ?? ''}:${branch}:${date}:${shift}`
+  const loaded = useRef<{ key: string; snap: string } | null>(null)
+  const vals: Vals = { d, reasons, openFloat, exp, inc, cancels, sales }
+  // Đặt trước effect nạp ca: lúc vừa đổi ca/ngày, state còn là số của ca cũ thì không được ghi sang ca mới
+  useEffect(() => {
+    if (readOnly || !single || loaded.current?.key !== draftKey) return
+    const snap = snapOf(vals)
+    if (snap === loaded.current.snap) clearDraft(draftKey)
+    else writeDraft<ShiftDraft>(draftKey, { base: existing?.id ?? null, vals })
+  }) // eslint-disable-line react-hooks/exhaustive-deps
+
+  function load(useDraft = true) {
     const x: Record<string, Draft> = {}
     const rs: Record<string, string> = {}
     for (const l of existing?.lines ?? []) { x[l.src] = { pos: l.pos, app: l.app ?? 0 }; rs[l.src] = l.reason }
-    setD(x); setReasons(rs)
-    setSales({ counter: { ...NO_SALES, ...existing?.sales?.counter }, app: { ...NO_SALES, ...existing?.sales?.app } })
-    setOpenFloat(existing?.open_float ?? 1000000)
-    setExp(existing?.expenses ?? []); setInc(existing?.other_income ?? []); setCancels(existing?.cancels ?? [])
+    const v: Vals = {
+      d: x, reasons: rs,
+      sales: { counter: { ...NO_SALES, ...existing?.sales?.counter }, app: { ...NO_SALES, ...existing?.sales?.app } },
+      openFloat: existing?.open_float ?? 1000000,
+      exp: existing?.expenses ?? [], inc: existing?.other_income ?? [], cancels: existing?.cancels ?? [],
+    }
+    loaded.current = { key: draftKey, snap: snapOf(v) }
+    const saved = useDraft ? readDraft<ShiftDraft>(draftKey) : null
+    // nháp lập trên đúng bản ca này (ca mới, hoặc đang sửa ca đã chốt mà chưa ai lưu khác đi)
+    const use = saved && saved.base === (existing?.id ?? null) ? saved.vals : v
+    if (saved && use !== saved.vals) clearDraft(draftKey)
+    setD(use.d); setReasons(use.reasons); setSales(use.sales); setOpenFloat(use.openFloat)
+    setExp(use.exp); setInc(use.inc); setCancels(use.cancels)
+    if (existing && use !== v) setEditing(true)
   }
   useEffect(() => {
     if (!list.loading) load()
@@ -121,6 +150,8 @@ export default function ShiftCloseForm() {
         cancels: cancels.filter((x) => x.bad_no || x.good_no || x.reason), note: existing?.note ?? '', photos: existing?.photos ?? [],
       })
       toast(existing ? 'Đã lưu chỉnh sửa' : 'Đã chốt ' + SHIFT_LABEL[shift].toLowerCase())
+      clearDraft(draftKey)
+      loaded.current = null
       setEditing(false)
       list.reload?.()
     } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
@@ -176,7 +207,7 @@ export default function ShiftCloseForm() {
         <label className="cash-row"><span>Số dư đầu ca</span><MoneyInput value={openFloat} onChange={setOpenFloat} /></label>
         <label className="cash-row"><span>Doanh thu tiền mặt<small>số trên phiếu</small></span><MoneyInput value={d.cash?.pos ?? 0} onChange={(n) => setField('cash', 'pos', n)} /></label>
         <CashList key={`chi-${branch}-${date}-${shift}`} readOnly={readOnly} title="Chi" items={exp} onChange={setExp} notePh="Lý do (vd: ship hotline)" />
-        <CashList key={`thu-${branch}-${date}-${shift}`} readOnly={readOnly} title="Thu" items={inc} onChange={setInc} notePh="Thu gì" />
+        <CashList key={`thu-${branch}-${date}-${shift}`} readOnly={readOnly} title="Thu khác" hint="ngoài doanh thu" items={inc} onChange={setInc} notePh="Thu gì (vd: bán dầu, truy thu đền bù)" />
         <div className="cash-total"><span>Tiền trong két phải có</span><b>{num(cashDue)}</b></div>
         <label className="cash-row"><span>Đếm trong két<small>cả số dư đầu ca</small></span><MoneyInput value={d.cash?.app ?? 0} onChange={(n) => setField('cash', 'app', n)} /></label>
         <div className="cash-row"><span>Doanh thu tiền mặt thực tế<small>đã trừ số dư đầu ca</small></span><b className="cash-value">{counted ? num(counted - openFloat) : '–'}</b></div>
@@ -245,7 +276,7 @@ export default function ShiftCloseForm() {
           <button key="edit" className="mem-btn mem-btn-primary" disabled={list.loading} onClick={() => setEditing(true)}>Chỉnh sửa</button>
         ) : (
           <div className="shift-actions">
-            <button key="cancel" className="mem-btn" disabled={busy} onClick={() => { load(); setEditing(false) }}>Hủy sửa</button>
+            <button key="cancel" className="mem-btn" disabled={busy} onClick={() => { clearDraft(draftKey); load(false); setEditing(false) }}>Hủy sửa</button>
             <button key="save" className="mem-btn mem-btn-primary" disabled={busy || list.loading} onClick={() => void submit()}>{busy ? 'Đang lưu…' : 'Lưu'}</button>
           </div>
         )}
@@ -334,13 +365,13 @@ function History({ now, rows }: { now: ShiftClose; rows: ShiftHistory[] }) {
   )
 }
 
-function CashList({ title, items, onChange, notePh, readOnly }: { readOnly: boolean; title: string; items: CashItem[]; onChange: (x: CashItem[]) => void; notePh: string }) {
+function CashList({ title, hint, items, onChange, notePh, readOnly }: { readOnly: boolean; title: string; hint?: string; items: CashItem[]; onChange: (x: CashItem[]) => void; notePh: string }) {
   const sum = items.reduce((t, x) => t + x.amount, 0)
   // Dùng details để vẫn mở xem được khi ca đang khóa ô
   return (
     <details className="cash-group">
       <summary className="cash-row">
-        <span>{title}<em aria-hidden="true" /><small>{items.length ? `${items.length} khoản` : 'chưa có'}</small></span>
+        <span>{title}<em aria-hidden="true" /><small>{items.length ? `${items.length} khoản` : hint ?? 'chưa có'}</small></span>
         <b className="cash-value">{num(sum)}</b>
       </summary>
       <div className="stack" style={{ gap: 8 }}>
@@ -356,3 +387,4 @@ function CashList({ title, items, onChange, notePh, readOnly }: { readOnly: bool
     </details>
   )
 }
+

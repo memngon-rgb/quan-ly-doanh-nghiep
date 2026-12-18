@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
-import { addDays, monthLabel, monthRange, money, shiftMonth, thisMonth, today, vnDate } from '../../core/format'
+import { MonthNav } from '../../core/DateRange'
+import { addDays, monthLabel, monthRange, money, thisMonth, today, vnDate } from '../../core/format'
 import { ErrorBox, Loading, Modal, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { isStore } from './PhotoBits'
 import { listMeterHistory, listMeters, listUtilityMonths, saveMeter, saveUtilityMonth, type Meter, type MeterHistory } from './api'
@@ -145,9 +146,7 @@ export default function Utilities() {
       <div className="spread">
         <div className="row">
           {branches.length > 1 && <select className="input" aria-label="Cửa hàng" value={br} onChange={(e) => { setBr(e.target.value); setEdit(null); setErr('') }}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
-          <button className="mem-btn mem-btn-sm" onClick={() => setYm(shiftMonth(ym, -1))} aria-label="Tháng trước">‹</button>
-          <b>{monthLabel(ym)}</b>
-          <button className="mem-btn mem-btn-sm" onClick={() => setYm(shiftMonth(ym, 1))} aria-label="Tháng sau">›</button>
+          <MonthNav value={ym} onChange={setYm} />
         </div>
         {can('store.check') && (
           <div className="row">
