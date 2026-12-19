@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../core/auth'
+import { pickBranch } from '../../core/BranchSelect'
 import { ErrorBox, Loading, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { money, num, today, vnDate } from '../../core/format'
 import { DateRangePicker, type Range } from '../../core/DateRange'
@@ -44,7 +45,8 @@ export default function ShiftCloseForm() {
   const { branches, branchId, can, access } = useAuth()
   const toast = useToast()
   const stores = useMemo(() => branches.filter(isStore), [branches])
-  const [branch, setBranch] = useState(branchId && stores.some((s) => s.id === branchId) ? branchId : stores[0]?.id ?? '')
+  // cửa hàng theo ô chọn chi nhánh chung ở đầu trang
+  const branch = pickBranch(stores, branchId)
   // một ngày: nhập/xem ca; nhiều ngày (tháng này, 7 ngày…): bảng các ca đã chốt
   const [range, setRange] = useState<Range>({ from: today(), to: today() })
   const date = range.from
@@ -168,9 +170,6 @@ export default function ShiftCloseForm() {
     <div className="stack shift-form">
       <div className="mem-card stack">
         <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <select className="input" value={branch} onChange={(e) => setBranch(e.target.value)} style={{ maxWidth: 240 }}>
-            {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
           <DateRangePicker value={range} onChange={pickRange} />
           {single && <div className="seg" role="tablist">
             {(['morning', 'evening'] as const).map((s) => <button key={s} role="tab" aria-selected={shift === s} className={shift === s ? 'on' : ''} onClick={() => setShift(s)}>{SHIFT_LABEL[s]}</button>)}

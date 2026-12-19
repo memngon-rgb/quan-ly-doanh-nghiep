@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../../core/auth'
 import { DateRangePicker, useDateRange, type Range } from '../../core/DateRange'
 import { BranchSelect } from '../../core/BranchSelect'
+import { isStore } from './PhotoBits'
 import { Empty, PageHead } from '../../core/ui'
 import AppReviews, { type Scope } from './AppReviews'
 import CustomerReviews from './CustomerReviews'
@@ -75,9 +76,11 @@ export default function StoreSection({ section }: { section: string }) {
   const cur = tabs.find((t) => t.key === key) ?? tabs[0]
   const [range, setRange] = useDateRange()
   const withRange = cur?.key === 'shift' || cur?.key === 'google' || cur?.key === 'food'
+  // Sổ thu ngân, Quỹ tiền mặt, Điện nước chỉ xem từng cửa hàng: ô chi nhánh chung bỏ "Tất cả"
+  const oneStore = section === 'sales' || section === 'cash' || section === 'utilities'
   return (
     <div className="stack">
-      <PageHead title={s.title} controls={<>{withRange && <DateRangePicker value={range} onChange={setRange} />}<BranchSelect /></>} />
+      <PageHead title={s.title} controls={<>{withRange && <DateRangePicker value={range} onChange={setRange} />}<BranchSelect only={oneStore ? isStore : undefined} /></>} />
       {!cur ? <Empty title="Bạn chưa được cấp mục này" hint="Nhờ chủ cấp quyền ở Quản trị → Người dùng." /> : (
         <>
           {tabs.length > 1 && (

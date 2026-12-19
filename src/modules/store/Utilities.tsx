@@ -1,5 +1,6 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
+import { pickBranch } from '../../core/BranchSelect'
 import { MonthNav } from '../../core/DateRange'
 import { addDays, monthLabel, monthRange, money, thisMonth, today, vnDate } from '../../core/format'
 import { ErrorBox, Loading, Modal, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
@@ -56,8 +57,7 @@ export default function Utilities() {
   const { branches: all, branchId, can } = useAuth()
   const toast = useToast()
   const branches = all.filter(isStore)
-  const [brPick, setBr] = useState('')
-  const br = brPick || branches.find((b) => b.id === branchId)?.id || branches[0]?.id || ''
+  const br = pickBranch(branches, branchId)
   const [ym, setYmRaw] = useState(thisMonth())
   const [closing, setClosing] = useState(false)
   const [opening, setOpening] = useState(false)
@@ -65,6 +65,7 @@ export default function Utilities() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const setYm = (x: string) => { setYmRaw(x); setEdit(null); setErr('') }
+  useEffect(() => { setEdit(null); setErr('') }, [br])
   const m = monthRange(ym)
   const now = today()
   const openDate = addDays(m.from, -1) // số đầu kỳ = chỉ số ngày cuối tháng trước
@@ -145,7 +146,6 @@ export default function Utilities() {
     <div className="stack">
       <div className="spread">
         <div className="row">
-          {branches.length > 1 && <select className="input" aria-label="Cửa hàng" value={br} onChange={(e) => { setBr(e.target.value); setEdit(null); setErr('') }}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
           <MonthNav value={ym} onChange={setYm} />
         </div>
         {can('store.check') && (

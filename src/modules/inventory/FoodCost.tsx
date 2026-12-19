@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
+import { BranchSelect, pickBranchOrAll } from '../../core/BranchSelect'
 import { DateRangePicker, useDateRange } from '../../core/DateRange'
 import { exportXlsx } from '../../core/excel'
 import { money, monthLabel, num, pct, vnDate } from '../../core/format'
@@ -99,9 +100,11 @@ export const foodCostTone = (p: number) => (p <= FOOD_COST_GOOD ? 'var(--ok, #2e
  * nhân số lượng bán từng món (D05), chia doanh thu chưa VAT. Cả hai vế đều chưa VAT.
  */
 export default function FoodCost() {
-  const { branches } = useAuth()
+  const { branches, branchId } = useAuth()
+  const isShop = (b: { name: string }) => b.name.trim().toUpperCase() !== 'CÔNG TY'
   const [range, setRange] = useDateRange()
-  const [branch, setBranch] = useState('')
+  // lọc theo ô chọn chi nhánh chung ở đầu trang
+  const branch = pickBranchOrAll(branches.filter(isShop), branchId)
   const [tab, setTab] = useState<'source' | 'store' | 'day' | 'item'>('source')
   const fc = useAsync(() => loadFoodCost('', range.from, range.to), [range.from, range.to])
   const items = useAsync(
@@ -154,7 +157,7 @@ export default function FoodCost() {
   return (
     <div className="stack">
       <PageHead
-        controls={<DateRangePicker value={range} onChange={setRange} />}
+        controls={<><DateRangePicker value={range} onChange={setRange} /><BranchSelect only={isShop} all /></>}
         eyebrow="Kho & hàng hoá"
         title="Food cost %"
         sub="Giá vốn nguyên vật liệu theo công thức (iPOS Inventory · báo cáo D01) nhân số lượng bán từng món (iPOS D05), chia doanh thu. Cả cost và doanh thu đều tính CHƯA VAT."
@@ -183,10 +186,6 @@ export default function FoodCost() {
             <button role="tab" aria-selected={tab === 'day'} className={tab === 'day' ? 'on' : ''} onClick={() => setTab('day')}>Theo ngày</button>
             <button role="tab" aria-selected={tab === 'item'} className={tab === 'item' ? 'on' : ''} onClick={() => setTab('item')}>Theo món</button>
           </div>
-          <select className="input" style={{ width: 'auto' }} value={branch} onChange={(e) => setBranch(e.target.value)} aria-label="Lọc theo cửa hàng">
-            <option value="">Tất cả cửa hàng</option>
-            {branches.filter((b) => b.name.trim().toUpperCase() !== 'CÔNG TY').map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
         </div>
 
         {fc.loading ? <Loading /> : fc.error ? <ErrorBox error={fc.error} retry={fc.reload} /> : rows.length === 0 ? (
