@@ -71,16 +71,20 @@ export default function GiaNvl() {
   const hidden = useMemo(() => allItems.filter((i) => i.group !== 'btp' && stale(i.item_id)), [allItems, lastBuy, cutoff])
   const items = useMemo(() => (showOld ? allItems : allItems.filter((i) => i.group === 'btp' || !stale(i.item_id))), [allItems, showOld, lastBuy, cutoff])
   const counts = useMemo(() => { const m = new Map<string, number>(); for (const i of items) m.set(i.group, (m.get(i.group) ?? 0) + 1); return m }, [items])
-  const buys = true
+  // bán thành phẩm do bếp tự chế biến, không có phiếu nhập: bỏ các cột giá nhập và nhà cung cấp
+  const buys = kind !== 'btp'
   const match = (s: string) => !q || s.toLowerCase().includes(q.trim().toLowerCase())
   const recent = (iso: string) => Date.now() - +new Date(iso) < 60 * DAY
 
   const rows = items
     .filter((c) => c.group === kind && match(c.item_name + ' ' + c.item_id))
     .map((c) => ({ c, ch: changes.get(c.item_id) ?? null }))
-    .filter(({ ch }) => !onlyUp || (ch?.pct != null && ch.pct >= ALERT_PCT && recent(ch.last.date)))
+    .filter(({ ch }) => !onlyUp || !buys || (ch?.pct != null && ch.pct >= ALERT_PCT && recent(ch.last.date)))
     .sort((a, b) => onlyUp ? (b.ch?.pct ?? 0) - (a.ch?.pct ?? 0) : (b.ch?.last.date ?? '').localeCompare(a.ch?.last.date ?? '') || a.c.item_name.localeCompare(b.c.item_name, 'vi'))
   const gv = (c: CostLine) => c.byWh.KBTT ?? c.avg
+  const gvPrev = (c: CostLine) => c.prevByWh.KBTT ?? c.prevAvg
+  // tăng/giảm giá vốn tính đúng trên hai số đang hiện (tháng trước → tháng này)
+  const gvPct = (c: CostLine) => { const a = gvPrev(c), b = gv(c); return a && b ? b / a - 1 : null }
   // nhóm hàng hoá chi tiết (gia vị, rau củ, thịt trứng…; ly, hộp, túi…) để chia bảng thành từng khúc
   const subRank = (name: string) => { const sg = subgroupOf(kind, name); return sg ? subgroupOrder(kind).indexOf(sg) : 0 }
   if (!onlyUp) rows.sort((a, b) => subRank(a.c.item_name) - subRank(b.c.item_name) || a.c.item_name.localeCompare(b.c.item_name, 'vi'))
@@ -183,8 +187,13 @@ export default function GiaNvl() {
         dayRows.map((r) => [r.item_id, r.item_name, subgroupOf(kind, r.item_name) ?? '', r.unit, r.base ?? '', ...dayList.map((d) => r.days.get(d)?.price ?? ''), r.last ?? '', r.pct ?? '']))
       return
     }
+    if (!buys) {
+      await exportXlsx(`gia-${kind}-${month}`, ['Mã hàng', 'Tên', 'ĐVT', `Giá vốn ${pl}`, `Giá vốn ${ml}`, 'Tăng/giảm giá vốn'],
+        rows.map(({ c }) => [c.item_id, c.item_name, c.unit, gvPrev(c) ?? '', gv(c) ?? '', gvPct(c) ?? '']))
+      return
+    }
     await exportXlsx(`gia-${kind}-${month}`, ['Mã hàng', 'Tên', 'Nhóm', 'ĐVT', 'Giá nhập cuối', 'Ngày nhập', 'Tăng/giảm so đợt trước', 'NCC', `Giá vốn ${pl}`, `Giá vốn ${ml}`, 'Tăng/giảm giá vốn'],
-      rows.map(({ c, ch }) => [c.item_id, c.item_name, subgroupOf(kind, c.item_name) ?? '', c.unit, ch?.last.price ?? '', ch ? vnDate(ch.last.date.slice(0, 10)) : '', ch?.pct ?? '', ch?.last.supplier ?? '', c.prevByWh.KBTT ?? c.prevAvg ?? '', gv(c) ?? '', c.pct ?? '']))
+      rows.map(({ c, ch }) => [c.item_id, c.item_name, subgroupOf(kind, c.item_name) ?? '', c.unit, ch?.last.price ?? '', ch ? vnDate(ch.last.date.slice(0, 10)) : '', ch?.pct ?? '', ch?.last.supplier ?? '', gvPrev(c) ?? '', gv(c) ?? '', gvPct(c) ?? '']))
   }
 
   return (
@@ -225,7 +234,7 @@ export default function GiaNvl() {
                 <input type="checkbox" checked={onlyBought} onChange={(e) => setOnlyBought(e.target.checked)} /> Chỉ hàng có nhập trong tháng ({boughtCount})
               </label>
             )}
-            {(
+            {buys && (
               <label className="row" style={{ gap: 6, fontSize: 13 }}>
                 <input type="checkbox" checked={onlyUp} onChange={(e) => setOnlyUp(e.target.checked)} /> Chỉ hàng tăng giá ≥ {pct(ALERT_PCT)} {byDay ? 'trong tháng' : '(60 ngày)'}
               </label>
@@ -318,7 +327,7 @@ export default function GiaNvl() {
                     let n = 0
                     return rows.slice(0, 600).map(({ c, ch }, i, arr) => {
                     const isOpen = open === c.item_id
-                    const cols = 12
+                    const cols = buys ? 12 : 8
                     const sg = onlyUp ? null : subgroupOf(kind, c.item_name)
                     const prevSg = i ? (onlyUp ? null : subgroupOf(kind, arr[i - 1].c.item_name)) : undefined
                     if (sg !== prevSg) n = 0
@@ -336,9 +345,9 @@ export default function GiaNvl() {
                           <td className="num">{ch ? vnDate(ch.last.date.slice(0, 10)) : '—'}</td>
                           {pctCell(ch?.pct ?? null)}
                         </>}
-                        <td className="num">{price(c.prevByWh.KBTT ?? c.prevAvg)}</td>
+                        <td className="num">{price(gvPrev(c))}</td>
                         <td className="num"><b>{price(gv(c))}</b></td>
-                        {pctCell(c.pct)}
+                        {pctCell(gvPct(c))}
                         {buys && <td title={ch?.last.supplier} style={{ whiteSpace: 'nowrap', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}>{ch?.last.supplier || '—'}</td>}
                       </tr>,
                       shown && isOpen && detailRow(c, ch, cols),
@@ -350,7 +359,7 @@ export default function GiaNvl() {
           )}
           {byDay ? (
             <div className="mem-caption">Mỗi ô là giá nhập chưa VAT trong ngày (nhiều phiếu thì lấy bình quân theo lượng), dòng dưới là mức tăng/giảm so lần nhập trước (không ghi gì là giá giữ nguyên). Hàng không nhập trong tháng để trống các ngày. Đầu tháng là giá lần nhập cuối trước tháng này. Rê chuột lên ô để xem nhà cung cấp và số lượng; bấm một dòng để xem món bị ảnh hưởng.</div>
-          ) : <div className="mem-caption">Giá nhập chưa VAT, gộp theo phiếu. Giá vốn là giá Inventory tính cho kho Bếp TT (không có thì bình quân các kho).</div>}
+          ) : !buys ? <div className="mem-caption">Giá vốn là giá Inventory tính cho kho Bếp TT (không có thì bình quân các kho). Bấm một dòng để xem công thức.</div> : <div className="mem-caption">Giá nhập chưa VAT, gộp theo phiếu. Giá vốn là giá Inventory tính cho kho Bếp TT (không có thì bình quân các kho).</div>}
         </div>
       )}
     </div>
