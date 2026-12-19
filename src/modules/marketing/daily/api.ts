@@ -31,7 +31,7 @@ export async function loadDailyData(from: string, to: string, branchId: string):
   return { channels, items, hours }
 }
 
-/** Doanh thu theo giờ (fin_hourly_sales). Bảng chưa tạo (chưa chạy 0044) → trả rỗng để trang vẫn chạy. */
+/** Doanh thu theo giờ (fin_hourly_sales). Bảng chưa tạo (chưa chạy 0046) → trả rỗng để trang vẫn chạy. */
 export async function loadHours(from: string, to: string, branchId: string): Promise<HourRow[]> {
   if (isDemo) {
     return demoHours(demoData().channels).filter((r) => r.sale_date >= from && r.sale_date <= to && (!branchId || r.branch_id === branchId))

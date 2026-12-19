@@ -1,7 +1,7 @@
 /**
  * MEM_WEB_SYNC.gs — đưa doanh thu D5 lên web Mềm Workspace
  * (Supabase cvzbpqhncnygmdndliks, bảng fin_daily_sales, fin_daily_channels, fin_daily_payments
- *  và fin_hourly_sales — doanh thu theo giờ, cần chạy migration 0044_hourly_sales.sql trước).
+ *  và fin_hourly_sales — doanh thu theo giờ, cần chạy migration 0046_hourly_sales.sql trước).
  *
  * Đây là TỆP MỚI, không sửa hàm cũ nào. Không tạo trigger mới:
  * thêm đúng 1 dòng vào cuối hàm memOS2_runV04 (trigger 15 phút đang chạy):
@@ -192,7 +192,7 @@ function memWEB_ghiGio_(ngay, t, idCH) {
     return ' · theo giờ: ' + rows.length + ' dòng' + (gio.note ? ' (' + gio.note + ')' : '');
   } catch (e) {
     var m = String(e);
-    if (m.indexOf('PGRST205') >= 0 || m.indexOf('42P01') >= 0) return ' · theo giờ: chưa có bảng fin_hourly_sales (chạy migration 0044)';
+    if (m.indexOf('PGRST205') >= 0 || m.indexOf('42P01') >= 0) return ' · theo giờ: chưa có bảng fin_hourly_sales (chạy migration 0046)';
     return ' · theo giờ: lỗi, chưa ghi (' + m.slice(0, 200) + ')';
   }
 }
@@ -441,5 +441,5 @@ function memWEB_tien_(v) { return String(Math.round(v)).replace(/\B(?=(\d{3})+(?
  * Nếu gặp lỗi 42501 (thiếu quyền), chạy 1 lần trong SQL Editor của project WEB:
  *   grant select on public.branches to service_role;
  *   grant select, insert, update on public.fin_daily_sales, public.fin_daily_channels, public.fin_daily_payments to service_role;
- *   grant select, insert, update, delete on public.fin_hourly_sales to service_role;   -- 0044 đã có sẵn dòng này
+ *   grant select, insert, update, delete on public.fin_hourly_sales to service_role;   -- 0046 đã có sẵn dòng này
  */

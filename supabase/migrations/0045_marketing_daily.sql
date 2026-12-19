@@ -1,6 +1,6 @@
 -- =====================================================================
--- 0043_marketing_daily.sql  |  MARKETING · BÁO CÁO KINH DOANH NGÀY + ĐO HIỆU QUẢ SẢN PHẨM MỚI
--- Chỉ THÊM. Chạy lại nhiều lần vẫn an toàn. Chạy sau 0042.
+-- 0045_marketing_daily.sql  |  MARKETING · BÁO CÁO KINH DOANH NGÀY + ĐO HIỆU QUẢ SẢN PHẨM MỚI
+-- Chỉ THÊM. Chạy lại nhiều lần vẫn an toàn. Chạy sau 0044.
 -- 1) Cho người có quyền mkt.view ĐỌC (không sửa) doanh thu theo kênh và theo món (dữ liệu iPOS D5),
 --    vẫn giới hạn theo chi nhánh được xem. Không mở fin_transactions (thu chi) hay số liệu tài chính khác.
 -- 2) Bảng mkt_product_launches: sản phẩm mới cần đo hiệu quả.

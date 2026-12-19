@@ -5,7 +5,7 @@ import { DateRangePicker, useDateRange } from '../../core/DateRange'
 import { addDays, money, monthRange, pct, short, today, vnDate } from '../../core/format'
 import { BranchSelect } from '../../core/BranchSelect'
 import { ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
-import { FOOD_COST_GOOD, FOOD_COST_HIGH, foodCostTone, foodCostTotals, loadFoodCost } from './FoodCost'
+import { FOOD_COST_GOOD, FOOD_COST_HIGH, foodCostTone, foodCostTotals, loadFoodCost } from '../inventory/FoodCost'
 import { IconTrend, IconWallet, IconChart } from '../../core/icons'
 import { rangePlan, simulate, summarize } from './calc'
 import { useRangeData } from './data'
@@ -104,7 +104,7 @@ export default function Dashboard() {
               Cost NVL chưa VAT <b>{money(f.cost)}</b> / Doanh thu chưa VAT <b>{money(f.revenueEx)}</b>
               {fc.data.vatEstimated && <> (VAT tạm tính 8%)</>}<br />
               Nếu so với doanh thu có VAT: {pct(f.pGross)}<br />
-              <Link to="/finance/food-cost">Xem theo nguồn, cửa hàng, món →</Link>
+              <Link to="/kho/food-cost">Xem theo nguồn, cửa hàng, món →</Link>
             </div>
           </div>
         )

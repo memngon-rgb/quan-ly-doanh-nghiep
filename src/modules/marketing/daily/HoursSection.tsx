@@ -12,7 +12,7 @@ export default function HoursSection({ h, period }: { h: HourReport; period: Per
     return (
       <div className="mem-card stack" style={{ gap: 6 }}>
         <div className="section-title">Giờ bán</div>
-        <div className="mem-caption" style={{ fontSize: 12.5 }}>Chưa có dữ liệu theo giờ. Cần chạy migration 0044 và cập nhật script Google (MEM_WEB_SYNC) để ghi giờ hoá đơn từ file D5.</div>
+        <div className="mem-caption" style={{ fontSize: 12.5 }}>Chưa có dữ liệu theo giờ. Cần chạy migration 0046_hourly_sales.sql và cập nhật script Google (MEM_WEB_SYNC) để ghi giờ hoá đơn từ file D5.</div>
       </div>
     )
   }
