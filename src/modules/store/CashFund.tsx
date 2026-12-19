@@ -7,7 +7,7 @@ import { addDays, money, monthLabel, monthRange, num, shiftMonth, thisMonth, tod
 import { ErrorBox, Loading, Modal, errText, useAsync, useToast } from '../../core/ui'
 import { listShiftCloses } from '../finance/api'
 import { isStore } from './PhotoBits'
-import { deleteHandover, handOverSlip, handoverTableMissing, listHandovers, receiveHandover, saveHandover, type CashHandover, type HandoverDraft } from './api'
+import { cashHistoryMissing, deleteHandover, handOverSlip, handoverTableMissing, listCashHistory, listHandovers, receiveHandover, saveHandover, type CashAction, type CashHandover, type CashHistory, type HandoverDraft } from './api'
 import { bookStartOf, cashBook, dm, outDay } from './cashBook'
 import { DENOMS, denomTotal, moneyWords, nextHandoverDate, sheetCount, type Denoms } from './cashLogic'
 
@@ -23,6 +23,34 @@ const fmtStamp = (iso: string) => {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getHours())}:${p(d.getMinutes())} ngày ${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`
 }
+const ACTION: Record<CashAction, string> = { create: 'Lập phiếu', edit: 'Sửa', hand: 'Bàn giao', receive: 'Xác nhận nộp', delete: 'Xoá' }
+const STATUS: Record<string, string> = { counted: 'Chưa nộp', handed: 'Đã bàn giao', received: 'Đã nộp', cancelled: 'Huỷ' }
+/** Các ô đổi giữa hai bản phiếu, ghi gọn: "Đã đếm 4.900.000 → 4.920.000" */
+function changesOf(b: Partial<CashHandover>, a: Partial<CashHandover>): string[] {
+  const out: string[] = []
+  const money2 = (k: 'expected' | 'amount', label: string) => { if (Number(b[k] ?? 0) !== Number(a[k] ?? 0)) out.push(`${label} ${num(Number(b[k] ?? 0))} → ${num(Number(a[k] ?? 0))}`) }
+  if (b.period_from !== a.period_from || b.period_to !== a.period_to) out.push(`Kỳ ${dm(b.period_from ?? '')}–${dm(b.period_to ?? '')} → ${dm(a.period_from ?? '')}–${dm(a.period_to ?? '')}`)
+  if (b.handover_date !== a.handover_date) out.push(`Ngày nộp ${vnDate(b.handover_date ?? '')} → ${vnDate(a.handover_date ?? '')}`)
+  money2('expected', 'Phải nộp')
+  money2('amount', 'Đã đếm')
+  if (b.payer_name !== a.payer_name) out.push(`Người nộp ${b.payer_name || '—'} → ${a.payer_name || '—'}`)
+  if (b.receiver_name !== a.receiver_name) out.push(`Người nhận ${b.receiver_name || '—'} → ${a.receiver_name || '—'}`)
+  if (b.diff_reason !== a.diff_reason) out.push(`Giải trình: ${a.diff_reason || '—'}`)
+  if (b.status !== a.status) out.push(`${STATUS[b.status ?? ''] ?? b.status} → ${STATUS[a.status ?? ''] ?? a.status}`)
+  if (a.destination && b.destination !== a.destination) out.push(`${DEST[a.destination]}${a.dest_note ? ` · ${a.dest_note}` : ''}`)
+  return out
+}
+function historyText(h: CashHistory): string {
+  const x = h.after ?? h.before ?? {}
+  const base = `${num(Number(x.amount ?? 0))}đ · kỳ ${dm(x.period_from ?? '')}–${dm(x.period_to ?? '')}`
+  if (h.action === 'create') return base
+  if (h.action === 'delete') return `${base} · ${STATUS[h.before?.status ?? ''] ?? ''}${h.reason ? ` · Lý do: ${h.reason}` : ''}`
+  // bàn giao / xác nhận nộp: cột Thao tác đã nói đổi trạng thái, không ghi lại
+  const c = h.before && h.after ? changesOf({ ...h.before, status: h.after.status }, h.after) : []
+  if (h.action === 'hand') return `${base}${h.after?.receiver_name ? ` · cho ${h.after.receiver_name}` : ''}`
+  return c.join(' · ') || base
+}
+
 function SlipBadge({ status }: { status: CashHandover['status'] }) {
   if (status === 'received') return <span className="cf-paid">Đã nộp</span>
   if (status === 'handed') return <span className="cf-handed">Đã bàn giao</span>
@@ -60,13 +88,20 @@ export default function CashFund() {
   const toggle = (k: string) => setOpenDay(openDay === k ? null : k)
   const openHand = (h: CashHandover) => { setStamp(fmtStamp(new Date().toISOString())); setHanding(h) }
   const canMake = can('store.close') || can('store.cash')
+  const isOwner = access?.profile.role === 'owner'
+  // Chủ xoá được mọi phiếu; người lập phiếu chỉ xoá khi chưa bàn giao
+  const canDelete = (h: CashHandover) => isOwner || (h.status === 'counted' && canMake)
+  const history = useAsync(() => (br ? listCashHistory(br, mr.from, mr.to).catch(() => [] as CashHistory[]) : Promise.resolve([])), [br, mr.from, mr.to])
+  const [removing, setRemoving] = useState<CashHandover | null>(null)
+  const [reason, setReason] = useState('')
   async function removeSlip(h: CashHandover) {
-    if (!confirm(`Xoá phiếu ${h.slip_no} (${num(h.amount)}đ)? Xoá rồi không khôi phục được.`)) return
     try {
-      await deleteHandover(h.id)
+      await deleteHandover(h.id, reason.trim())
       if (form?.id === h.id) { clearDraft(slipKey); setForm(null) }
       toast(`Đã xoá phiếu ${h.slip_no}.`)
+      setRemoving(null)
       slips.reload()
+      history.reload()
     } catch (e) { toast(errText(e), true) }
   }
 
@@ -180,7 +215,7 @@ export default function CashFund() {
                         <div className="row cf-act">
                           {h.status === 'counted' && canMake && <button className="mem-btn mem-btn-sm" onClick={() => setForm({ ...h })}>Sửa</button>}
                           <button className="mem-btn mem-btn-sm" onClick={() => setPrinting(h)}>In</button>
-                          {h.status === 'counted' && canMake && <button className="mem-btn mem-btn-sm" onClick={() => void removeSlip(h)}>Xoá</button>}
+                          {canDelete(h) && <button className="mem-btn mem-btn-sm" onClick={() => { setReason(''); setRemoving(h) }}>Xoá</button>}
                           {h.status === 'counted' && canMake && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => openHand(h)}>Xác nhận bàn giao</button>}
                           {(h.status === 'counted' || h.status === 'handed') && can('store.cash') && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => setConfirming(h)}>Xác nhận nộp</button>}
                         </div>
@@ -188,6 +223,25 @@ export default function CashFund() {
                     </tr>
                   )
                 })}</tbody>
+              </table></div>
+            )}
+          </div>
+
+          <div className="mem-card">
+            <div className="section-title">Lịch sử điều chỉnh phiếu</div>
+            {cashHistoryMissing ? <p className="mem-caption cf-warn">Chưa chạy migration 0043_cash_history.sql trên Supabase nên chưa ghi lịch sử.</p>
+              : !history.data?.length ? <p className="mem-caption">Tháng này chưa có điều chỉnh nào.</p> : (
+              <div className="table-wrap"><table className="tbl cf-tbl cf-hist">
+                <thead><tr><th>Thời gian</th><th>Số phiếu</th><th>Thao tác</th><th>Người làm</th><th>Nội dung</th></tr></thead>
+                <tbody>{history.data.map((h) => (
+                  <tr key={h.id} className={h.action === 'delete' ? 'cf-hist-del' : ''}>
+                    <td className="num">{fmtStamp(h.changed_at)}</td>
+                    <td className="cf-c">{h.slip_no}</td>
+                    <td className="cf-c">{ACTION[h.action]}</td>
+                    <td>{h.changed_by_name || '—'}</td>
+                    <td className="cf-hist-txt">{historyText(h)}</td>
+                  </tr>
+                ))}</tbody>
               </table></div>
             )}
           </div>
@@ -268,7 +322,26 @@ export default function CashFund() {
             clearDraft(slipKey)
             setForm(null)
             slips.reload()
+            history.reload()
           }} />
+      )}
+      {removing && (
+        <Modal title={`Xoá phiếu ${removing.slip_no}`} onClose={() => setRemoving(null)}>
+          <div className="stack">
+            <p className="cf-confirm">
+              Phiếu <b>{removing.slip_no}</b>, kỳ {dm(removing.period_from)}–{vnDate(removing.period_to)}, số tiền <b>{money(removing.amount)}</b>, trạng thái <b>{STATUS[removing.status]}</b>.
+            </p>
+            {removing.status !== 'counted' && <p className="mem-caption cf-bad">Phiếu này đã bàn giao. Xoá đi thì các ngày trong kỳ trở lại "chưa nộp" trong sổ quỹ.</p>}
+            <div className="field"><label htmlFor="cf-del-reason">Lý do xoá</label>
+              <input id="cf-del-reason" className="input" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ví dụ: phiếu tạo thử, lập sai kỳ" />
+            </div>
+            <p className="mem-caption">Phiếu xoá rồi không khôi phục được, nhưng vẫn còn trong Lịch sử điều chỉnh phiếu.</p>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="mem-btn" onClick={() => setRemoving(null)}>Đóng</button>
+              <button className="mem-btn mem-btn-primary" disabled={!reason.trim()} onClick={() => void removeSlip(removing)}>Xoá phiếu</button>
+            </div>
+          </div>
+        </Modal>
       )}
       {handing && (
         <Modal title={`Bàn giao tiền phiếu ${handing.slip_no}`} onClose={() => setHanding(null)}>
@@ -283,7 +356,7 @@ export default function CashFund() {
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button className="mem-btn" onClick={() => setHanding(null)}>Đóng</button>
               <button className="mem-btn mem-btn-primary" disabled={!handing.receiver_name.trim()} onClick={async () => {
-                try { await handOverSlip(handing.id); toast(`Đã bàn giao phiếu ${handing.slip_no}.`); setHanding(null); slips.reload() } catch (e) { toast(errText(e), true) }
+                try { await handOverSlip(handing.id); toast(`Đã bàn giao phiếu ${handing.slip_no}.`); setHanding(null); slips.reload(); history.reload() } catch (e) { toast(errText(e), true) }
               }}>Xác nhận đã bàn giao</button>
             </div>
           </div>
@@ -291,7 +364,7 @@ export default function CashFund() {
       )}
       {confirming && (
         <ConfirmForm slip={confirming} onClose={() => setConfirming(null)} onDone={async (dest, note) => {
-          try { await receiveHandover(confirming.id, dest, note); toast(`Đã xác nhận nộp phiếu ${confirming.slip_no}.`); setConfirming(null); slips.reload() } catch (e) { toast(errText(e), true) }
+          try { await receiveHandover(confirming.id, dest, note); toast(`Đã xác nhận nộp phiếu ${confirming.slip_no}.`); setConfirming(null); slips.reload(); history.reload() } catch (e) { toast(errText(e), true) }
         }} />
       )}
       {printing && <PrintSlip slip={printing} branchName={branch?.name ?? ''} onDone={() => setPrinting(null)} />}
