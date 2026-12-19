@@ -3,6 +3,7 @@ import { addDays, monthRange, num, shiftMonth, thisMonth, today, vnDate } from '
 import { Empty, ErrorBox, Loading, Modal, errText, useAsync, useToast } from '../../core/ui'
 import { deletePost, findExistingPosts, listPosts, mergePostNumbers, postKey, upsertPosts } from './api'
 import type { SocialPost } from './daily/types'
+import { looksLikeMetricool, normUrl, parseCsv, parseMetricool, type Cell } from './metricool'
 
 const NUMS = [
   { key: 'views', label: 'Xem' }, { key: 'likes', label: 'Like' }, { key: 'shares', label: 'Share' },
@@ -10,7 +11,7 @@ const NUMS = [
 ] as const
 const dash = (v: number | null) => (v == null ? '—' : num(v))
 
-/** Bài đăng social từng bài: lọc theo khoảng ngày + nền tảng, nhập từ file Content Planner (.xlsx). */
+/** Bài đăng social từng bài: lọc theo khoảng ngày + nền tảng, nhập từ file Metricool (.csv/.xlsx) hoặc Content Planner (.xlsx). */
 export default function SocialPosts({ canEdit }: { canEdit: boolean }) {
   const toast = useToast()
   const [from, setFrom] = useState(() => addDays(today(), -89))
@@ -37,10 +38,10 @@ export default function SocialPosts({ canEdit }: { canEdit: boolean }) {
     { label: 'Tháng trước', from: lastMonth.from, to: lastMonth.to },
   ]
 
-  async function pick(f: File | undefined) {
-    if (!f) return
+  async function pick(files: FileList | null) {
+    if (!files?.length) return
     setReading(true)
-    try { setImporting(await planImport(f)) } catch (e) { toast(errText(e), true) } finally { setReading(false); if (fileRef.current) fileRef.current.value = '' }
+    try { setImporting(await planImport([...files])) } catch (e) { toast(errText(e), true) } finally { setReading(false); if (fileRef.current) fileRef.current.value = '' }
   }
   async function remove(p: SocialPost) {
     if (!p.id || !window.confirm(`Xóa bài ${p.platform} ngày ${vnDate(p.post_date)}?\n${p.title.slice(0, 80)}`)) return
@@ -57,8 +58,8 @@ export default function SocialPosts({ canEdit }: { canEdit: boolean }) {
         </div>
         {canEdit && (
           <div className="row">
-            <button className="mem-btn mem-btn-primary" disabled={reading} onClick={() => fileRef.current?.click()}>{reading ? 'Đang đọc file...' : 'Nhập từ Content Planner'}</button>
-            <input ref={fileRef} type="file" accept=".xlsx" hidden aria-label="Chọn file Content Planner" onChange={(e) => void pick(e.target.files?.[0])} />
+            <button className="mem-btn mem-btn-primary" disabled={reading} onClick={() => fileRef.current?.click()}>{reading ? 'Đang đọc file...' : 'Nhập file Metricool'}</button>
+            <input ref={fileRef} type="file" accept=".csv,.xlsx" multiple hidden aria-label="Chọn file Metricool hoặc Content Planner" onChange={(e) => void pick(e.target.files)} />
           </div>
         )}
       </div>
@@ -71,10 +72,10 @@ export default function SocialPosts({ canEdit }: { canEdit: boolean }) {
           {platforms.map((p) => <button key={p} className={`chip ${plat === p ? 'on' : ''}`} onClick={() => setPlat(p)}>{p}</button>)}
         </div>
       )}
-      {canEdit && <span className="mem-caption">Mỗi tháng tải file Content Planner (Tệp → Tải xuống → .xlsx) rồi nhập; trùng bài thì cập nhật số.</span>}
+      {canEdit && <span className="mem-caption">Metricool → Phân tích → chọn mạng (Facebook, Instagram, TikTok, Threads) → Bài đăng → tải CSV, chọn được nhiều file một lần. Nhập lại bất cứ lúc nào: trùng bài thì chỉ cập nhật số. Vẫn nhận file Content Planner .xlsx.</span>}
 
       {d.loading && !d.data ? <Loading /> : d.error ? <ErrorBox error={d.error} retry={d.reload} /> : rows.length === 0 ? (
-        <Empty title="Chưa có bài đăng trong khoảng này" hint={canEdit ? 'Nhập file Content Planner (sheet "Hiệu quả Social") để có số từng bài.' : 'Người phụ trách marketing nhập file Content Planner mỗi tháng.'} />
+        <Empty title="Chưa có bài đăng trong khoảng này" hint={canEdit ? 'Tải file bài đăng từ Metricool (CSV) rồi bấm "Nhập file Metricool".' : 'Người phụ trách marketing nhập file Metricool hằng tuần.'} />
       ) : (
         <div className="mem-card stack">
           <div className="section-title">{rows.length} bài · {vnDate(from)} – {vnDate(to)}</div>
@@ -111,7 +112,8 @@ export default function SocialPosts({ canEdit }: { canEdit: boolean }) {
 
 /* ================================================================= Nhập file */
 interface ImportPlan {
-  file: string; sheet: string
+  file: string
+  notes: string[]               // nguồn từng file, cột dùng làm lượt xem, kiểu ngày
   rows: SocialPost[]            // đã gộp trùng trong file
   fresh: number; changed: number; same: number
   skipped: { reason: string; count: number; sample: string }[]
@@ -134,7 +136,8 @@ function ImportPreview({ plan, onClose, onSaved }: { plan: ImportPlan; onClose: 
   return (
     <Modal title={`Nhập bài đăng từ ${plan.file}`} onClose={onClose}>
       <div className="stack">
-        <div>Sheet <b>{plan.sheet}</b>: đọc được <b>{plan.rows.length}</b> bài{plan.from ? <> ({vnDate(plan.from)} – {vnDate(plan.to)})</> : null}.</div>
+        <div>Đọc được <b>{plan.rows.length}</b> bài{plan.from ? <> ({vnDate(plan.from)} – {vnDate(plan.to)})</> : null}.</div>
+        <div className="mem-caption">{plan.notes.map((n) => <div key={n}>· {n}</div>)}</div>
         <div className="table-wrap"><table className="tbl keep">
           <tbody>
             <tr><td>Bài mới</td><td className="num"><b>{plan.fresh}</b></td></tr>
@@ -157,9 +160,49 @@ function ImportPreview({ plan, onClose, onSaved }: { plan: ImportPlan; onClose: 
   )
 }
 
-async function planImport(f: File): Promise<ImportPlan> {
-  if (!f.name.toLowerCase().endsWith('.xlsx')) throw new Error('Hãy chọn file .xlsx (Google Sheets: Tệp → Tải xuống → Microsoft Excel).')
-  const { sheet, rows: parsed, skipped } = await parsePlanner(f)
+const ORDER_VI = { ymd: 'năm-tháng-ngày', dmy: 'ngày/tháng/năm', mdy: 'tháng/ngày/năm (kiểu Mỹ)', serial: 'ngày Excel' } as const
+
+/** Đọc 1 file: CSV → Metricool; .xlsx → Content Planner nếu có cột NGÀY ĐĂNG, không thì Metricool. */
+async function parseFile(f: File): Promise<{ rows: SocialPost[]; skipped: ImportPlan['skipped']; note: string }> {
+  const lower = f.name.toLowerCase()
+  if (lower.endsWith('.csv')) {
+    const m = parseMetricool(parseCsv(await f.text()), f.name)
+    return { rows: m.rows, skipped: m.skipped, note: metricoolNote(f.name, m) }
+  }
+  if (!lower.endsWith('.xlsx')) throw new Error(`${f.name}: chỉ nhận .csv hoặc .xlsx.`)
+  const book = await openXlsx(f)
+  for (const s of book.sheets) {
+    const grid = await book.read(s.name)
+    if (grid.slice(0, 15).some((r) => r.some((c) => norm(c?.v) === 'NGÀY ĐĂNG'))) {
+      const p = await parsePlanner(f)
+      return { rows: p.rows, skipped: p.skipped, note: `${f.name}: Content Planner, sheet "${p.sheet}"` }
+    }
+    const cells = grid.map((r) => r.map((c): Cell | undefined => (c ? { v: c.v, link: c.link ?? c.f?.match(/HYPERLINK\(\s*"([^"]+)"/i)?.[1] } : undefined)))
+    if (looksLikeMetricool(cells)) {
+      const m = parseMetricool(cells, f.name)
+      return { rows: m.rows, skipped: m.skipped, note: metricoolNote(`${f.name} (sheet "${s.name}")`, m) }
+    }
+  }
+  throw new Error(`${f.name}: không nhận ra định dạng (cần file bài đăng Metricool hoặc sheet "Hiệu quả Social").`)
+}
+function metricoolNote(name: string, m: ReturnType<typeof parseMetricool>) {
+  const plats = [...new Set(m.rows.map((r) => r.platform))].join(', ') || '—'
+  return `${name}: Metricool · ${plats} · lượt xem lấy từ cột "${m.viewsFrom ?? 'không có'}" · ngày đọc theo ${ORDER_VI[m.dateOrder]}`
+}
+
+async function planImport(files: File[]): Promise<ImportPlan> {
+  const parsed: SocialPost[] = []; const skipped: ImportPlan['skipped'] = []; const notes: string[] = []
+  for (const f of files) {
+    const r = await parseFile(f)
+    parsed.push(...r.rows); skipped.push(...r.skipped.map((s) => ({ ...s, reason: files.length > 1 ? `${s.reason} — ${f.name}` : s.reason }))); notes.push(r.note)
+  }
+  // Cùng một bài nhưng link khác dạng (www., m., ?query, / cuối) giữa Metricool và Content Planner → dùng lại link đã lưu
+  const ds = parsed.map((r) => r.post_date).sort()
+  if (ds.length) {
+    const saved = new Map<string, string>()
+    for (const p of await listPosts(addDays(ds[0], -3), addDays(ds[ds.length - 1], 3))) if (p.url) saved.set(`${p.platform}|${normUrl(p.url)}`, p.url)
+    for (const r of parsed) if (r.url) r.url = saved.get(`${r.platform}|${normUrl(r.url)}`) ?? r.url
+  }
   const uniq = new Map<string, SocialPost>()
   let dupCount = 0; let dupSample = ''
   for (const r of parsed) {
@@ -179,7 +222,7 @@ async function planImport(f: File): Promise<ImportPlan> {
     else same++
   }
   const dates = rows.map((r) => r.post_date).sort()
-  return { file: f.name, sheet, rows, fresh, changed, same, skipped, from: dates[0] ?? '', to: dates[dates.length - 1] ?? '' }
+  return { file: files.length > 1 ? `${files.length} file` : files[0].name, notes, rows, fresh, changed, same, skipped, from: dates[0] ?? '', to: dates[dates.length - 1] ?? '' }
 }
 
 /* ---- Đọc sheet "Hiệu quả Social" của Content Planner (cần cả link/công thức HYPERLINK nên tự đọc file xlsx) ---- */

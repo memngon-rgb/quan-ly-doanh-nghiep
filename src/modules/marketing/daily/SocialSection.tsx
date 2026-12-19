@@ -80,7 +80,7 @@ export default function SocialSection({ s, period }: { s: SocialReport; period: 
     return (
       <div className="mem-card stack" style={{ gap: 6 }}>
         <div className="section-title">Social ↔ doanh thu</div>
-        <div className="mem-caption" style={{ fontSize: 12.5 }}>Chưa có số bài đăng. Nhập file Content Planner ở Marketing → Social media → Bài đăng (cần chạy migration 0051).</div>
+        <div className="mem-caption" style={{ fontSize: 12.5 }}>Chưa có số bài đăng. Nhập file bài đăng Metricool ở Marketing → Social media → Bài đăng (cần chạy migration 0051).</div>
       </div>
     )
   }

@@ -110,7 +110,7 @@ export async function deleteStat(id: string): Promise<void> {
   if (error) throw error
 }
 
-/* ---------- Bài đăng (từng bài, nhập từ Content Planner) ---------- */
+/* ---------- Bài đăng (từng bài, nhập từ Metricool / Content Planner) ---------- */
 type PostRow = SocialPost & { id: string; source?: 'manual' | 'import' | 'api' }
 const POST_NUMS = ['views', 'likes', 'shares', 'saves', 'comments'] as const
 
