@@ -12,6 +12,7 @@ import { ActualsPanel } from '../finance/Actuals'
 import ShiftCloseForm from './ShiftClose'
 import Utilities from './Utilities'
 import CashFund from './CashFund'
+import UtilityCompare from './UtilityCompare'
 
 function Revenue({ range, setRange }: { range: Range; setRange: (r: Range) => void }) {
   const { branchId } = useAuth()
@@ -31,7 +32,8 @@ function ReviewPart({ range, scope }: { range: Range; scope: Scope }) {
   )
 }
 
-type Tab = { key: string; label: string; perm: string; el: (range: Range, setRange: (r: Range) => void) => ReactNode }
+/** strict: chỉ người có đúng quyền này (Chủ luôn có); quyền "chỉ xem mọi mục" store.view không mở được. */
+type Tab = { key: string; label: string; perm: string; strict?: boolean; el: (range: Range, setRange: (r: Range) => void) => ReactNode }
 
 /** Các mục của nhóm "Báo cáo cửa hàng" trên menu; mỗi mục có một hay vài tab, tab nào chỉ hiện khi có quyền. */
 export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
@@ -59,7 +61,10 @@ export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
   },
   {
     key: 'utilities', title: 'Điện nước',
-    tabs: [{ key: 'utility', label: 'Điện nước', perm: 'store.utility', el: () => <Utilities /> }],
+    tabs: [
+      { key: 'utility', label: 'Điện nước', perm: 'store.utility', el: () => <Utilities /> },
+      { key: 'compare', label: 'So sánh chi nhánh', perm: 'store.utility_compare', strict: true, el: () => <UtilityCompare /> },
+    ],
   },
 ]
 
@@ -67,7 +72,7 @@ export const SECTIONS: { key: string; title: string; tabs: Tab[] }[] = [
 export default function StoreSection({ section }: { section: string }) {
   const { can } = useAuth()
   const s = SECTIONS.find((x) => x.key === section)!
-  const tabs = s.tabs.filter((t) => can(`${t.perm}|store.view`))
+  const tabs = s.tabs.filter((t) => can(t.strict ? t.perm : `${t.perm}|store.view`))
   const loc = useLocation()
   // Nhớ tab đang mở: trên điện thoại chuyển app rồi quay lại, trang tải lại vẫn mở đúng tab đang nhập
   const tabKey = `store-tab:${section}`
@@ -80,7 +85,7 @@ export default function StoreSection({ section }: { section: string }) {
   const oneStore = section === 'sales' || section === 'cash' || section === 'utilities'
   return (
     <div className="stack">
-      <PageHead title={s.title} controls={<>{withRange && <DateRangePicker value={range} onChange={setRange} />}<BranchSelect only={oneStore ? isStore : undefined} /></>} />
+      <PageHead title={s.title} controls={<>{withRange && <DateRangePicker value={range} onChange={setRange} />}{cur?.key !== 'compare' && <BranchSelect only={oneStore ? isStore : undefined} />}</>} />
       {!cur ? <Empty title="Bạn chưa được cấp mục này" hint="Nhờ chủ cấp quyền ở Quản trị → Người dùng." /> : (
         <>
           {tabs.length > 1 && (

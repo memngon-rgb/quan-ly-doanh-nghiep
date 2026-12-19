@@ -635,3 +635,22 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 
 /* Bảng có tiêu đề cột canh giữa (chị muốn mọi tiêu đề cột canh giữa) */
 .tbl.hc th, .tbl.hc th.num { text-align:center; }
+.ut-tbl tr.ut-open td { background:#f3f6f2; color:var(--mem-muted); }
+.ut-tbl tr.ut-open .ut-day small { color:var(--mem-muted); }
+/* Điện nước → So sánh chi nhánh */
+.uc-tbl th { text-align:center; white-space:nowrap; }
+.uc-tbl th, .uc-tbl td { padding-left:14px; padding-right:14px; }
+.uc-tbl td.num { white-space:nowrap; }
+.uc-tag { display:block; font-size:11px; font-weight:600; color:var(--mem-muted); margin-top:2px; }
+.uc-tag.bill { color:var(--mem-action); }
+.uc-label { white-space:nowrap; }
+.uc-label small { display:block; font-size:11px; color:var(--mem-muted); }
+.uc-tbl tr.uc-strong td { font-weight:700; background:#f3f6f2; }
+.uc-diff small { display:block; font-size:11px; }
+.uc-diff.up { color:#b45309; }
+.uc-diff.dn { color:var(--mem-action); }
+.uc-trend .uc-g { border-left:1px solid var(--mem-line, #e6e8e3); }
+.uc-month { white-space:nowrap; font-weight:700; text-align:center; }
+.uc-est { display:block; font-size:10.5px; color:var(--mem-muted); }
+.uc-tbl .uc-label, .uc-tbl .uc-month { position:sticky; left:0; background:#fff; z-index:1; }
+.uc-tbl tr.uc-strong .uc-label { background:#f3f6f2; }

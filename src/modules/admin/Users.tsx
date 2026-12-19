@@ -12,6 +12,7 @@ const STORE_PERMS = [
   { code: 'store.review', label: 'Đánh giá food app' },
   { code: 'store.revenue', label: 'Đối soát cửa hàng' },
   { code: 'store.utility', label: 'Điện nước' },
+  { code: 'store.utility_compare', label: 'So sánh điện nước giữa chi nhánh' },
   { code: 'store.overview', label: 'Tổng quan cửa hàng (vấn đề đang mở)' },
   { code: 'store.view', label: 'Chỉ xem mọi mục (không nhập, không sửa)' },
 ]

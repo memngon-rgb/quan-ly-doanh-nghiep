@@ -4,12 +4,12 @@ import { Navigate } from 'react-router-dom'
 import StoreSection, { StoreIndex } from './StoreHub'
 import StoreOverview from './Overview'
 
-const ANY = 'store.shift|store.review|store.revenue|store.close|store.cash|store.utility|store.view'
+const ANY = 'store.shift|store.review|store.revenue|store.close|store.cash|store.utility|store.utility_compare|store.view'
 const SALES = 'store.close|store.view'
 const RECON = 'store.revenue|store.view'
 const CASH = 'store.close|store.cash|store.view'
 const REVIEWS = 'store.review|store.shift|store.view'
-const UTILITIES = 'store.utility|store.view'
+const UTILITIES = 'store.utility|store.utility_compare|store.view'
 
 /** MÔ-ĐUN BÁO CÁO CỬA HÀNG. Bảng: store_*  ·  Quyền: store.* (mỗi tab một quyền, store.overview cho Tổng quan) */
 export const storeModule: AppModule = {
