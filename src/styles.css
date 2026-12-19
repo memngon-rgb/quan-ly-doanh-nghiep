@@ -654,3 +654,54 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .uc-est { display:block; font-size:10.5px; color:var(--mem-muted); }
 .uc-tbl .uc-label, .uc-tbl .uc-month { position:sticky; left:0; background:#fff; z-index:1; }
 .uc-tbl tr.uc-strong .uc-label { background:#f3f6f2; }
+
+/* ---------- P&L quản trị (finance/PnL.tsx) ---------- */
+.pnl-status { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.pnl-tag { border-radius:999px; padding:6px 12px; font-size:12px; font-weight:700; background:#eef2ed; color:#4a6358; white-space:nowrap; }
+.pnl-tag.act { background:#e6f2ea; color:#2f6b4c; }
+.pnl-tag.fc { background:#eef0f7; color:#45507a; }
+.pnl-tag.warn { background:#fff4df; color:#8a6418; }
+.pnl-tabs { flex-wrap:wrap; }
+.pnl-wrap { overflow-x:auto; }
+.pnl-mx { font-size:12.5px; }
+.pnl-mx th, .pnl-mx td { white-space:nowrap; }
+.pnl-mx td { padding:8px 8px; }
+.pnl-mx td.num, .pnl-day td.num { padding-left:12px; }
+.pnl-mx .pnl-name { position:sticky; left:0; background:#fff; z-index:1; min-width:220px; text-align:left; }
+.pnl-mx th.pnl-name { text-align:center; }
+.pnl-mx .pnl-pct, .pnl-day .pnl-pct { color:var(--mem-muted); font-size:11.5px; padding-left:4px; }
+.pnl-mx tr.pnl-section td { background:#4b5551; color:#fff; font-weight:800; font-size:12px; letter-spacing:.2px; }
+.pnl-mx tr.pnl-section td.pnl-name { background:#4b5551; }
+.pnl-mx tr.pnl-section td.neg { color:#ffc9bf; }
+.pnl-mx tr.pnl-section td.pnl-pct { color:#dfe5e2; }
+.pnl-mx tr.pnl-group td, .pnl-drv tr.pnl-group td { background:#f1f3f2; font-weight:750; }
+.pnl-mx tr.pnl-result td { background:#fff8dc; font-weight:850; }
+.pnl-mx tr.pnl-child td.pnl-name, .pnl-drv tr.pnl-child td.pnl-name { padding-left:28px; color:#3d4d46; }
+.pnl-mx tr.pnl-info td { color:var(--mem-muted); font-style:italic; font-size:11.5px; }
+.pnl-mx tr:not(.pnl-section):not(.pnl-result):not(.pnl-group):hover td { background:#fafcf9; }
+.pnl-toggle { border:0; background:none; padding:0; font:inherit; font-weight:750; color:inherit; cursor:pointer; text-align:left; }
+.pnl-fc { color:#45507a; }
+.pnl-day td { padding:10px 10px; }
+.pnl-day tr.pnl-fc-row td { color:#6d7a90; background:#fafbfd; }
+.pnl-mini { margin-left:8px; font-size:10.5px; font-weight:700; color:#6d7a90; background:#eef0f7; border-radius:999px; padding:2px 7px; }
+.pnl-kpi { font-size:22px; }
+.pnl-form { display:grid; grid-template-columns:minmax(180px, 230px) minmax(0,1fr); gap:12px 18px; align-items:center; }
+.pnl-form > label { font-size:12.5px; color:var(--mem-muted); font-weight:700; }
+.pnl-drv td { padding:7px 10px; }
+.pnl-drv select.input, .pnl-drv .input { min-height:34px; padding:6px 10px; font-size:12.5px; }
+.pnl-drv td:nth-child(3) { width:190px; }
+.pnl-drv td:last-child { width:96px; }
+.pnl-src { color:var(--mem-muted); font-size:11.5px; max-width:320px; white-space:normal; }
+.pnl-pct-in { display:flex; align-items:center; gap:6px; justify-content:flex-end; }
+.pnl-pct-in .input { width:90px; text-align:right; min-height:34px; padding:6px 10px; }
+@media (max-width:760px) {
+  .pnl-form { grid-template-columns:minmax(0,1fr); }
+  .pnl-mx .pnl-name { min-width:180px; }
+  .pnl-kpi { font-size:17px; }
+}
+.tbl td.nowrap { white-space: nowrap; }
+.pnl-line { font-size:14px; color:var(--mem-ink, #1f2a25); }
+.pnl-line b.neg { color:#b4442f; }
+.pnl-line.warn { color:#8a5a00; background:#fff6e0; border-radius:10px; padding:8px 12px; font-size:13px; }
+.pnl-drv select.input { min-width:150px; }
+.pnl-card { min-width:0; max-width:100%; overflow:hidden; }
