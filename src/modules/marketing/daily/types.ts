@@ -162,6 +162,10 @@ export interface PeriodSegment {
   orders: number; aov: number | null
   share: number                 // tỉ trọng doanh thu bán lẻ trong kỳ
   contribution: number | null   // net.value − net.avg (VND): kéo tổng lên/xuống bao nhiêu
+  /** Chỉ có ở KÊNH: khi đó `net` đo bằng DOANH SỐ (giá bán, cột gross: trước khuyến mãi, hoa hồng app),
+   *  `received` = thực nhận (net) trong kỳ, `feeRate` = 1 − thực nhận/doanh số (khuyến mãi + hoa hồng + thuế khấu trừ). */
+  received?: number
+  feeRate?: number | null
 }
 
 /** Biểu đồ so sánh theo thứ trong tuần: tuần chứa `to` so với tuần trước và TB 4 tuần trước. */

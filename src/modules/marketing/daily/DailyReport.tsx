@@ -6,10 +6,9 @@ import { latestSaleDate, listLaunches, loadDailyData } from './api'
 import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
 import { buildHourReport } from './hours'
 import HoursSection from './HoursSection'
-import { buildInsights, summaryText } from './insights'
 import Launches, { SectionError, ddmm, signedPct, signedShort, toneColor, weekday, type LaunchEval } from './Launches'
 import { buildPeriodProducts, buildPeriodReport, buildShortInsights, makePeriod } from './period'
-import { buildProductReport, evaluateLaunch } from './products'
+import { evaluateLaunch } from './products'
 import { buildDailyReport } from './report'
 import type { DailyData, Level, Mode, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass, ProductReport, ShortInsight } from './types'
 
@@ -202,7 +201,11 @@ function TrendCard({ r, mode }: { r: PeriodReport; mode: Mode }) {
 }
 
 /** Bảng kênh / chi nhánh: 4 cột, chi tiết trong tooltip của dòng. */
+/** "Tiệm Xôi Mềm - CN Cửu Long" → "Cửu Long" cho gọn. */
+function shortName(n: string): string { return n.replace(/^.*?\bCN\s+/i, '') || n }
+
 function SegTable({ title, rows, p }: { title: string; rows: PeriodSegment[]; p: Period }) {
+  if (title === 'Kênh bán') return <ChannelTable rows={rows} p={p} />
   return (
     <div className="mem-card stack" style={{ gap: 6 }}>
       <div className="section-title">{title}</div>
@@ -215,6 +218,36 @@ function SegTable({ title, rows, p }: { title: string; rows: PeriodSegment[]; p:
               <td className="num">{short(s.net.value)}</td>
               <td className="num" style={{ color: toneColor(s.net.pctAvg), fontWeight: 700 }}>{s.net.pctAvg == null ? '—' : signedPct(s.net.pctAvg)}</td>
               <td className="num" style={{ color: toneColor(s.contribution), fontWeight: 700 }}>{s.contribution == null ? '—' : signedShort(s.contribution)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  )
+}
+
+/** Kênh: đo bằng doanh số (giá bán trên app / tại quầy), kèm thực nhận sau khuyến mãi + hoa hồng. */
+function ChannelTable({ rows, p }: { rows: PeriodSegment[]; p: Period }) {
+  return (
+    <div className="mem-card stack" style={{ gap: 6 }}>
+      <div className="section-title">Kênh bán <span className="mem-caption" style={{ fontWeight: 500 }}>· theo doanh số (giá bán)</span></div>
+      {!rows.length ? <div className="mem-caption">Không có doanh thu trong kỳ.</div> : (
+        <div className="table-wrap"><table className="tbl keep">
+          <thead><tr>
+            <th>Kênh</th>
+            <th className="num" title="Tổng giá bán, trước khuyến mãi và hoa hồng app">Doanh số</th>
+            <th className="num" title={`So với ${p.avgLabel}`}>vs TB</th>
+            <th className="num" title={`Doanh số trừ ${p.avgLabel}`}>Chênh lệch</th>
+            <th className="num" title="Tiền thực nhận sau khuyến mãi, hoa hồng app (thuế khấu trừ)">Thực nhận</th>
+          </tr></thead>
+          <tbody>{rows.map((s) => (
+            <tr key={s.key} title={`${num(s.orders)} đơn · TB/đơn ${s.aov == null ? '—' : short(s.aov)} · tỉ trọng doanh số ${pct(s.share)} · ${p.prevLabel} ${s.net.pctPrev == null ? '—' : signedPct(s.net.pctPrev)}`}>
+              <td style={{ whiteSpace: 'nowrap' }}><Dot level={s.net.level} /> <b>{s.label}</b></td>
+              <td className="num">{short(s.net.value)}</td>
+              <td className="num" style={{ color: toneColor(s.net.pctAvg), fontWeight: 700 }}>{s.net.pctAvg == null ? '—' : signedPct(s.net.pctAvg)}</td>
+              <td className="num" style={{ color: toneColor(s.contribution), fontWeight: 700 }}>{s.contribution == null ? '—' : signedShort(s.contribution)}</td>
+              <td className="num" style={{ whiteSpace: 'nowrap' }}>{s.received == null ? '—' : short(s.received)}
+                {s.feeRate != null && s.feeRate > 0.005 && <span className="mem-caption" title="Khuyến mãi + hoa hồng trên doanh số"> −{Math.round(s.feeRate * 100)}%</span>}</td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -280,9 +313,8 @@ export default function DailyReport() {
   const { branches, can } = useAuth()
   const toast = useToast()
   const canEdit = can('mkt.edit')
-  const shops = useMemo(() => branches.filter((b) => b.is_active && !/công ty/i.test(b.name)), [branches])
   const branchNames = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
-  const [branch, setBranch] = useState('')
+  const [sel, setSel] = useState<string[]>([]) // chi nhánh đang chọn; rỗng = tất cả
   const [mode, setMode] = useState<Mode>('day')
   const [date, setDate] = useState<string | null>(null)
   const [copyText, setCopyText] = useState<string | null>(null)
@@ -290,8 +322,30 @@ export default function DailyReport() {
   const latest = useAsync(() => latestSaleDate(), [])
   useEffect(() => { if (!date && latest.data) setDate(latest.data) }, [latest.data, date])
   const launches = useAsync(() => listLaunches(), [])
-  const d = useAsync(async () => (date ? { key: `${branch}|${date}`, data: await loadDailyData(addDays(date, -120), date, branch) } : null), [branch, date])
-  const ready: DailyData | null = d.data && date && d.data.key === `${branch}|${date}` ? d.data.data : null
+  // Tải 1 lần cho mọi chi nhánh được xem, lọc chi nhánh ngay trên máy (đổi lựa chọn không phải tải lại)
+  const d = useAsync(async () => (date ? { key: date, data: await loadDailyData(addDays(date, -120), date, '') } : null), [date])
+  const raw: DailyData | null = d.data && date && d.data.key === date ? d.data.data : null
+  // Chi nhánh còn bán: có số trong 30 ngày gần nhất (chi nhánh đã đóng như Nguyễn Trãi tự ẩn)
+  const shops = useMemo(() => {
+    if (!raw || !date) return []
+    const from = addDays(date, -30), live = new Set<string>()
+    for (const r of raw.channels) if (r.sale_date >= from) live.add(r.branch_id)
+    return branches.filter((b) => live.has(b.id) && !/công ty/i.test(b.name))
+  }, [raw, date, branches])
+  const selLive = useMemo(() => sel.filter((id) => shops.some((b) => b.id === id)), [sel, shops])
+  const ready: DailyData | null = useMemo(() => {
+    if (!raw) return null
+    const keep = new Set(selLive.length ? selLive : shops.map((b) => b.id))
+    if (!keep.size) return raw
+    const f = <T extends { branch_id: string }>(r: T) => keep.has(r.branch_id)
+    return { channels: raw.channels.filter(f), items: raw.items.filter(f), hours: (raw.hours ?? []).filter(f) }
+  }, [raw, selLive, shops])
+  const toggle = (id: string) => setSel((cur) => {
+    const base = cur.filter((x) => shops.some((b) => b.id === x))
+    const next = base.includes(id) ? base.filter((x) => x !== id) : [...base, id]
+    return next.length >= shops.length ? [] : next
+  })
+  const scope = selLive.length ? selLive.map((id) => shortName(branchNames.get(id) ?? '')).join(' + ') : 'Toàn chuỗi'
 
   const calc = useMemo(() => {
     if (!ready || !date) return null
@@ -314,13 +368,10 @@ export default function DailyReport() {
   async function copy() {
     if (!calc || !ready || !date) return
     const t = safe(() => {
-      if (mode === 'day') {
-        const dr = calc.daily?.v ?? buildDailyReport(ready, date, branchNames)
-        const pr = buildProductReport(ready, date)
-        return summaryText(dr, pr, buildInsights(dr, pr, calc.results))
-      }
       if (!calc.report.v) throw calc.report.err
-      return periodText(calc.report.v, calc.insights.v ?? [], branch ? branchNames.get(branch) ?? '' : 'Toàn chuỗi')
+      const fc = mode === 'day' ? calc.daily?.v?.forecast : null
+      return periodText(calc.report.v, calc.insights.v ?? [], scope) +
+        (fc ? `\nDự báo ${weekday(fc.date)} ${ddmm(fc.date)}: ~${short(fc.expected)}` : '')
     })
     if (!t.v) { toast('Chưa tạo được nội dung báo cáo', true); return }
     try { await navigator.clipboard.writeText(t.v); toast('Đã chép báo cáo, dán vào Zalo để gửi') } catch { setCopyText(t.v) }
@@ -345,8 +396,8 @@ export default function DailyReport() {
       )}
       {shops.length > 1 && (
         <div className="chip-row rp-chips">
-          <button className={`chip ${branch === '' ? 'on' : ''}`} onClick={() => setBranch('')}>Tất cả</button>
-          {shops.map((b) => <button key={b.id} className={`chip ${branch === b.id ? 'on' : ''}`} onClick={() => setBranch(b.id)}>{b.name}</button>)}
+          <button className={`chip ${!selLive.length ? 'on' : ''}`} aria-pressed={!selLive.length} onClick={() => setSel([])}>Tất cả</button>
+          {shops.map((b) => <button key={b.id} className={`chip ${selLive.includes(b.id) ? 'on' : ''}`} aria-pressed={selLive.includes(b.id)} title="Bấm để chọn / bỏ chọn, chọn được nhiều chi nhánh" onClick={() => toggle(b.id)}>{shortName(b.name)}</button>)}
         </div>
       )}
     </div>

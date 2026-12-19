@@ -165,7 +165,8 @@ export const buildPeriodReport: BuildPeriodReport = (data, mode, date, branchNam
 
   const retailDays: DayMap = new Map()
   const b2bDays: DayMap = new Map()
-  const chanDays = new Map<string, DayMap>()
+  const chanDays = new Map<string, DayMap>()      // kênh: theo DOANH SỐ (gross)
+  const chanNetDays = new Map<string, DayMap>()   // kênh: thực nhận (net)
   const chanLabel = new Map<string, string>()
   const branchDays = new Map<string, DayMap>()
   const groupCache = new Map<string, ReturnType<ChannelGroup>>()
@@ -176,8 +177,10 @@ export const buildPeriodReport: BuildPeriodReport = (data, mode, date, branchNam
     if (g.isB2B) { bump(b2bDays, r.sale_date, r); continue }
     bump(retailDays, r.sale_date, r)
     let cm = chanDays.get(g.key)
-    if (!cm) { cm = new Map(); chanDays.set(g.key, cm); chanLabel.set(g.key, g.label) }
-    bump(cm, r.sale_date, r)
+    if (!cm) { cm = new Map(); chanDays.set(g.key, cm); chanNetDays.set(g.key, new Map()); chanLabel.set(g.key, g.label) }
+    // gross thiếu (dữ liệu cũ) → coi như bằng net
+    bump(cm, r.sale_date, { ...r, net: Number.isFinite(r.gross) && r.gross > 0 ? r.gross : r.net })
+    bump(chanNetDays.get(g.key) as DayMap, r.sale_date, r)
     let bm = branchDays.get(r.branch_id)
     if (!bm) { bm = new Map(); branchDays.set(r.branch_id, bm) }
     bump(bm, r.sale_date, r)
@@ -235,7 +238,22 @@ export const buildPeriodReport: BuildPeriodReport = (data, mode, date, branchNam
     let recent = 0
     for (const [d, a] of m) if (d >= recentFrom && d <= D) recent += Math.abs(a.net)
     if (recent === 0) continue
-    channels.push(segment(key, chanLabel.get(key) as string, m, retailCover, daily?.channels.find((c) => c.key === key)))
+    channels.push(segment(key, chanLabel.get(key) as string, m, retailCover, undefined))
+  }
+  // Kênh đo theo doanh số: tỉ trọng tính trên tổng doanh số các kênh; kỳ ngày dùng ngưỡng ngày (±10%/−20%)
+  const grossTotal = channels.reduce((a, c) => a + c.net.value, 0)
+  for (const c of channels) {
+    const recv = win(chanNetDays.get(c.key) as DayMap, retailCover, P.from, P.to).net
+    c.received = recv
+    c.feeRate = c.net.value > 0 ? 1 - recv / c.net.value : null
+    c.share = grossTotal > 0 ? c.net.value / grossTotal : 0
+    if (mode === 'day') {
+      const pa = c.net.pctAvg ?? c.net.pctPrev
+      c.net.level = pa == null ? 'unknown' : pa <= -0.2 ? 'alarm' : pa <= -0.1 ? 'watch' : pa >= 0.1 ? 'good' : 'ok'
+    }
+    // Kênh < 3% doanh số (cả kỳ này lẫn mốc so sánh): dao động vài đơn là lệch mạnh, không báo động
+    const base = c.net.avg ?? c.net.prev ?? 0
+    if (Math.max(c.net.value, base) < 0.03 * grossTotal && (c.net.level === 'alarm' || c.net.level === 'watch')) c.net.level = 'ok'
   }
   channels.sort((a, b) => b.net.value - a.net.value)
 
