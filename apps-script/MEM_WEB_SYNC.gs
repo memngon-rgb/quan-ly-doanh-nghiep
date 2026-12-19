@@ -1,6 +1,7 @@
 /**
  * MEM_WEB_SYNC.gs — đưa doanh thu D5 lên web Mềm Workspace
- * (Supabase cvzbpqhncnygmdndliks, bảng fin_daily_sales, fin_daily_channels và fin_daily_payments).
+ * (Supabase cvzbpqhncnygmdndliks, bảng fin_daily_sales, fin_daily_channels, fin_daily_payments
+ *  và fin_hourly_sales — doanh thu theo giờ, cần chạy migration 0044_hourly_sales.sql trước).
  *
  * Đây là TỆP MỚI, không sửa hàm cũ nào. Không tạo trigger mới:
  * thêm đúng 1 dòng vào cuối hàm memOS2_runV04 (trigger 15 phút đang chạy):
@@ -15,6 +16,12 @@
  *   memWEB_chayCaThang('2026-12')   ghi cả tháng (bỏ trống = tháng này)
  *   memWEB_thu2Luot('2026-12-11')   chạy 2 lượt, chứng minh không sinh dòng trùng
  *
+ * Nạp lịch sử doanh thu theo giờ (fin_hourly_sales) từ các file D5 cũ trên Drive, chạy lần lượt:
+ *   memWEB_chayCaThang('2026-10')
+ *   memWEB_chayCaThang('2026-11')
+ *   memWEB_chayCaThang('2026-12')
+ * (ghi lại cả số theo ngày — y hệt số cũ, không sinh dòng trùng.)
+ *
  * Luật tính (đã đối chiếu D5 với A02 và B03 ngày 01–09/12/2026: khớp từng đồng, từng hoá đơn):
  *   doanh thu (revenue) = cộng "Tổng tiền"      gross = cộng "Thành tiền"
  *   orders = số hoá đơn khác nhau (kể cả hoá đơn 0đ, giống A02)
@@ -23,6 +30,14 @@
  *   PTTT = cột "PTTT" giữ nguyên tên (Tiền mặt, Momo QR đa năng, Grab Moca…), cộng "Tổng tiền", đếm hoá đơn
  *     (đã đối chiếu với báo cáo PTTT iPOS ngày 13–14/12/2026: khớp từng đồng, từng hoá đơn)
  *   Không đọc, không ghi "Tên khách" và "Số điện thoại".
+ *
+ * Theo giờ (fin_hourly_sales, chỉ THÊM, không bao giờ làm hỏng phần ghi theo ngày):
+ *   giờ của dòng = giờ trong cột "Ngày" ('dd/mm/yyyy HH:mm[:ss]'); nếu cột đó không có giờ thì thử cột
+ *   "Giờ"/"Thời gian"… nếu file có. Không đọc được giờ thì KHÔNG đoán: bỏ dòng đó khỏi phần theo giờ.
+ *   net = cộng "Tổng tiền"; orders = số hoá đơn, một hoá đơn tính vào giờ của dòng đầu tiên có giờ.
+ *   Bỏ phần theo giờ của cả ngày (ghi chú vào log) nếu > 5% doanh thu ngày không có giờ,
+ *   hoặc cộng các giờ của một cửa hàng lệch tổng (phần có giờ) từ 10đ trở lên.
+ *   Ghi: xoá fin_hourly_sales của các chi nhánh trong ngày đó rồi ghi lại, SAU KHI số theo ngày đã ghi và đọc lại khớp.
  */
 
 var MEMWEB = {
@@ -146,10 +161,69 @@ function memWEB_ghiNgay_(ngay, file) {
     if (sai.length) return { ok: false, msg: 'D5 ' + ngay + ' đã ghi nhưng đọc lại thấy lệch: ' + sai.join('; ') };
 
     var tom = tenCH.map(function (ten) { return ten.split('-').pop().trim() + ' ' + memWEB_tien_(t.stores[ten].revenue) + ' / ' + t.stores[ten].orders + ' HĐ'; });
-    return { ok: true, msg: 'D5 ' + ngay + ' đã lên web: ' + tom.join(' · ') + ' (đọc lại khớp)' };
+    return { ok: true, msg: 'D5 ' + ngay + ' đã lên web: ' + tom.join(' · ') + ' (đọc lại khớp)' + memWEB_ghiGio_(ngay, t, idCH) };
   } catch (e) {
     return { ok: false, msg: 'D5 ' + ngay + ' lỗi, chưa ghi lên web: ' + e };
   }
+}
+
+/**
+ * Ghi doanh thu theo giờ của một ngày. Không bao giờ ném lỗi: trả về ghi chú để nối vào log.
+ * Xoá dòng cũ của các chi nhánh trong ngày rồi ghi lại (kể cả khi bỏ qua phần giờ, để không còn số cũ lệch).
+ */
+function memWEB_ghiGio_(ngay, t, idCH) {
+  try {
+    var gio = t.gio || { ok: false, note: 'không tính được' };
+    var ids = [], rows = [];
+    for (var ten in idCH) {
+      ids.push(idCH[ten]);
+      if (!gio.ok) continue;
+      var hs = t.stores[ten].hours || {};
+      for (var h in hs) for (var ch in hs[h]) {
+        var o = hs[h][ch];
+        if (!o.net && !o.orders) continue;
+        rows.push({ branch_id: idCH[ten], sale_date: ngay, hour: +h, channel: ch, orders: o.orders, net: Math.round(o.net) });
+      }
+    }
+    if (!ids.length) return '';
+    memWEB_req_('delete', 'fin_hourly_sales?sale_date=eq.' + ngay + '&branch_id=in.(' + ids.join(',') + ')', null, 'return=minimal');
+    if (!gio.ok) return ' · theo giờ: bỏ qua (' + gio.note + ')';
+    memWEB_upsert_('fin_hourly_sales', 'branch_id,sale_date,hour,channel', rows);
+    return ' · theo giờ: ' + rows.length + ' dòng' + (gio.note ? ' (' + gio.note + ')' : '');
+  } catch (e) {
+    var m = String(e);
+    if (m.indexOf('PGRST205') >= 0 || m.indexOf('42P01') >= 0) return ' · theo giờ: chưa có bảng fin_hourly_sales (chạy migration 0044)';
+    return ' · theo giờ: lỗi, chưa ghi (' + m.slice(0, 200) + ')';
+  }
+}
+
+/**
+ * Đọc giờ (0..23) từ một ô; không đọc được thì trả -1 (không đoán).
+ *  chuỗi : '18/12/2026 07:35', '18/12/2026 7:05:12', '2026-12-18T07:35', '07:35', '7:35 PM', '7:35 CH'
+ *  số    : số seri Excel có phần lẻ (46374.3125 → 7h; 0.75 → 18h); số nguyên = chỉ có ngày → -1
+ *  Date  : giờ của Date
+ */
+function memWEB_gio_(v) {
+  if (v === null || v === undefined || v === '') return -1;
+  if (Object.prototype.toString.call(v) === '[object Date]') return isNaN(v.getTime()) ? -1 : v.getHours();
+  var s = String(v).trim();
+  if (typeof v === 'number' || /^\d+(\.\d+)?$/.test(s)) {
+    var x = parseFloat(s);
+    if (!isFinite(x) || x < 0 || x === Math.floor(x)) return -1;
+    var phut = Math.round((x - Math.floor(x)) * 1440);
+    return Math.floor(phut / 60) % 24;
+  }
+  // bỏ phần ngày ở đầu (dd/mm/yyyy hoặc yyyy-mm-dd) rồi tìm H:MM đầu tiên
+  s = s.replace(/^\s*(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{4}|\d{4}-\d{1,2}-\d{1,2})/, '');
+  var m = /(?:^|[^\d])(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(AM|PM|SA|CH)?(?![\d])/i.exec(s);
+  if (!m) return -1;
+  var h = parseInt(m[1], 10), mi = parseInt(m[2], 10), ap = (m[3] || '').toUpperCase();
+  if (mi > 59) return -1;
+  if (ap) {
+    if (h < 1 || h > 12) return -1;
+    if (ap === 'PM' || ap === 'CH') { if (h < 12) h += 12; } else if (h === 12) h = 0;
+  }
+  return h >= 0 && h <= 23 ? h : -1;
 }
 
 // ---------------- tính số từ D5 (hàm thuần, không gọi Google) ----------------
@@ -161,6 +235,8 @@ function memWEB_tinh_(sheets, ngay) {
   };
   var dd = ngay.split('-'), ngayVN = dd[2] + '/' + dd[1] + '/' + dd[0];
   var stores = {}, bills = {}, tongFile = 0;
+  var COT_GIO = ['gio', 'thoi gian', 'gio thanh toan', 'thoi gian thanh toan', 'gio ra', 'gio vao'];
+  var gioLoi = '', khongGio = 0, khongGioDong = 0;
   for (var sh = 0; sh < sheets.length; sh++) {
     var rows = sheets[sh];
     if (!rows.length) continue;
@@ -168,6 +244,8 @@ function memWEB_tinh_(sheets, ngay) {
     for (var k in COT) { idx[k] = head.indexOf(COT[k]); }
     if (idx.store < 0 && rows.length <= 1) continue;
     for (var k2 in COT) if (idx[k2] < 0) return { loi: 'thiếu cột "' + COT[k2] + '" ở sheet ' + (sh + 1) };
+    var cotGio = -1; // cột giờ riêng (nếu có), chỉ dùng khi cột "Ngày" không có giờ
+    for (var g = 0; g < COT_GIO.length && cotGio < 0; g++) cotGio = head.indexOf(COT_GIO[g]);
     for (var r = 1; r < rows.length; r++) {
       var row = rows[r], bill = row[idx.bill];
       if (!bill) continue; // bỏ dòng không có hoá đơn
@@ -188,6 +266,19 @@ function memWEB_tinh_(sheets, ngay) {
       if (!bills[key]) { bills[key] = { ch: ch, khach: 0, pt: {} }; s.orders++; c.orders++; }
       if (!bills[key].pt[pt]) { bills[key].pt[pt] = 1; py.orders++; }
       bills[key].khach = Math.max(bills[key].khach, n('khach'));
+
+      // theo giờ: không để lỗi ở đây làm hỏng phần theo ngày
+      try {
+        var b0 = bills[key];
+        if (b0.gio === undefined || b0.gio < 0) {
+          var hr = memWEB_gio_(row[idx.ngay]);
+          if (hr < 0 && cotGio >= 0) hr = memWEB_gio_(row[cotGio]);
+          b0.gio = hr;
+          if (hr >= 0) memWEB_oGio_(s, hr, ch).orders++; // hoá đơn tính vào giờ của dòng đầu tiên có giờ
+        }
+        if (b0.gio >= 0) memWEB_oGio_(s, b0.gio, ch).net += n('tong');
+        else { s.khongGio += n('tong'); khongGio += n('tong'); khongGioDong++; }
+      } catch (eg) { gioLoi = gioLoi || String(eg); }
     }
   }
   for (var b in bills) { var ten2 = b.split('|')[0]; stores[ten2].guests += bills[b].khach; stores[ten2].channels[bills[b].ch].guests += bills[b].khach; }
@@ -205,12 +296,35 @@ function memWEB_tinh_(sheets, ngay) {
     tongCH += s2.revenue;
   }
   if (Math.abs(tongCH - tongFile) >= 10000) return { loi: 'tổng các cửa hàng ' + tongCH + 'đ khác tổng file ' + Math.round(tongFile) + 'đ' };
-  return { stores: stores };
+  return { stores: stores, gio: memWEB_ktGio_(stores, tongCH, khongGio, khongGioDong, gioLoi) };
+}
+
+function memWEB_oGio_(s, h, ch) {
+  var hh = s.hours[h] || (s.hours[h] = {});
+  return hh[ch] || (hh[ch] = { net: 0, orders: 0 });
+}
+
+/** Kiểm phần theo giờ: {ok, note}. ok = false thì cả ngày không ghi theo giờ. */
+function memWEB_ktGio_(stores, tongCH, khongGio, khongGioDong, gioLoi) {
+  try {
+    if (gioLoi) return { ok: false, note: 'lỗi đọc giờ: ' + gioLoi.slice(0, 100) };
+    var tyLe = tongCH ? Math.abs(khongGio) / Math.abs(tongCH) : (khongGioDong ? 1 : 0);
+    if (tyLe > 0.05) return { ok: false, note: khongGioDong + ' dòng, ' + Math.round(tyLe * 100) + '% doanh thu không đọc được giờ' };
+    for (var t in stores) {
+      var s = stores[t], tong = 0;
+      for (var h in s.hours) for (var ch in s.hours[h]) { s.hours[h][ch].net = Math.round(s.hours[h][ch].net); tong += s.hours[h][ch].net; }
+      var coGio = s.revenue - Math.round(s.khongGio);
+      if (Math.abs(tong - coGio) >= 10) return { ok: false, note: t + ': cộng các giờ ' + tong + 'đ khác tổng ' + coGio + 'đ' };
+    }
+    return { ok: true, note: khongGioDong ? khongGioDong + ' dòng không có giờ (' + memWEB_tien_(khongGio) + ') bỏ khỏi phần theo giờ' : '' };
+  } catch (e) {
+    return { ok: false, note: 'lỗi kiểm giờ: ' + String(e).slice(0, 100) };
+  }
 }
 
 function memWEB_rong_(laCH) {
   var o = laCH
-    ? { revenue: 0, orders: 0, guests: 0, gross: 0, discount: 0, merchant_discount: 0, marketing_fee: 0, voucher: 0, withholding_tax: 0, vat_discount: 0, commission: 0, vat: 0, channels: {}, pays: {} }
+    ? { revenue: 0, orders: 0, guests: 0, gross: 0, discount: 0, merchant_discount: 0, marketing_fee: 0, voucher: 0, withholding_tax: 0, vat_discount: 0, commission: 0, vat: 0, channels: {}, pays: {}, hours: {}, khongGio: 0 }
     : { orders: 0, guests: 0, commission: 0, discount: 0, withholding_tax: 0, net: 0, gross: 0 };
   return o;
 }
@@ -327,4 +441,5 @@ function memWEB_tien_(v) { return String(Math.round(v)).replace(/\B(?=(\d{3})+(?
  * Nếu gặp lỗi 42501 (thiếu quyền), chạy 1 lần trong SQL Editor của project WEB:
  *   grant select on public.branches to service_role;
  *   grant select, insert, update on public.fin_daily_sales, public.fin_daily_channels, public.fin_daily_payments to service_role;
+ *   grant select, insert, update, delete on public.fin_hourly_sales to service_role;   -- 0044 đã có sẵn dòng này
  */

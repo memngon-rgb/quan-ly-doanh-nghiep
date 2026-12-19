@@ -1,7 +1,7 @@
 import { addDays, today } from '../../../core/format'
 import { DEMO_BRANCHES, loadTable, rng, saveTable, uid } from '../../../core/demo'
 import { isDemo, sb } from '../../../core/supabase'
-import type { ChannelDay, DailyData, ItemDay, Launch } from './types'
+import type { ChannelDay, DailyData, HourRow, ItemDay, Launch } from './types'
 
 /** Đọc hết các trang (PostgREST trả tối đa 1000 dòng/lần). */
 async function all<T>(table: string, select: string, from: string, to: string, branchId: string, order: string): Promise<T[]> {
@@ -21,13 +21,34 @@ export async function loadDailyData(from: string, to: string, branchId: string):
   if (isDemo) {
     const d = demoData()
     const f = <T extends { sale_date: string; branch_id: string }>(r: T) => r.sale_date >= from && r.sale_date <= to && (!branchId || r.branch_id === branchId)
-    return { channels: d.channels.filter(f), items: d.items.filter(f) }
+    return { channels: d.channels.filter(f), items: d.items.filter(f), hours: demoHours(d.channels).filter(f) }
   }
-  const [channels, items] = await Promise.all([
+  const [channels, items, hours] = await Promise.all([
     all<ChannelDay>('fin_daily_channels', 'branch_id,sale_date,channel,orders,net,gross', from, to, branchId, 'sale_date'),
     all<ItemDay>('fin_item_sales', 'branch_id,sale_date,source,item_code,item_name,qty,revenue', from, to, branchId, 'sale_date'),
+    loadHours(from, to, branchId),
   ])
-  return { channels, items }
+  return { channels, items, hours }
+}
+
+/** Doanh thu theo giờ (fin_hourly_sales). Bảng chưa tạo (chưa chạy 0044) → trả rỗng để trang vẫn chạy. */
+export async function loadHours(from: string, to: string, branchId: string): Promise<HourRow[]> {
+  if (isDemo) {
+    return demoHours(demoData().channels).filter((r) => r.sale_date >= from && r.sale_date <= to && (!branchId || r.branch_id === branchId))
+  }
+  const out: HourRow[] = []
+  for (let p = 0; ; p++) {
+    let q = sb().from('fin_hourly_sales').select('branch_id,sale_date,hour,channel,orders,net').gte('sale_date', from).lte('sale_date', to)
+    if (branchId) q = q.eq('branch_id', branchId)
+    const { data, error } = await q.order('sale_date').order('hour').order('channel').range(p * 1000, p * 1000 + 999)
+    if (error) {
+      const e = error as { code?: string; message?: string }
+      if (e.code === 'PGRST205' || e.code === '42P01' || /fin_hourly_sales/.test(e.message ?? '')) return []
+      throw error
+    }
+    out.push(...(data as HourRow[]))
+    if ((data?.length ?? 0) < 1000) return out
+  }
 }
 
 /** Ngày gần nhất có doanh thu theo kênh (thường là hôm qua). */
@@ -102,6 +123,37 @@ function demoData(): DailyData {
   }
   channels.push({ branch_id: 'demo-b1', sale_date: addDays(end, -4), channel: 'B2B', orders: 1, net: 18000000, gross: 18000000 })
   return { channels, items }
+}
+/** Chia doanh thu từng kênh/ngày minh họa ra giờ 6–21: đỉnh sáng 6–9h và đỉnh trưa 11–13h (kiểu tiệm xôi). */
+const DEMO_HOUR_W: Record<number, number> = {
+  6: 9, 7: 13, 8: 11, 9: 7, 10: 5, 11: 9, 12: 11, 13: 7, 14: 3, 15: 3, 16: 4, 17: 5, 18: 5, 19: 4, 20: 2, 21: 2,
+}
+function demoHours(channels: ChannelDay[]): HourRow[] {
+  const r = rng(4242) // seed riêng, không đụng số kênh/món minh họa
+  const out: HourRow[] = []
+  for (const c of channels) {
+    if (c.channel === 'B2B') { out.push({ branch_id: c.branch_id, sale_date: c.sale_date, hour: 9, channel: c.channel, orders: c.orders, net: c.net }); continue }
+    // giao hàng (Grab, Shopee…) dồn về trưa nhiều hơn, tại chỗ/mang về dồn về sáng
+    const delivery = !/TẠI CHỖ|MANG VỀ/.test(c.channel)
+    const ws = Object.entries(DEMO_HOUR_W).map(([h, w]) => {
+      const hh = Number(h)
+      const tilt = delivery ? (hh >= 10 && hh <= 13 ? 1.5 : hh <= 9 ? 0.6 : 1) : 1
+      return { hour: hh, w: w * tilt * (0.75 + r() * 0.5) }
+    })
+    const tw = ws.reduce((s, x) => s + x.w, 0)
+    let netLeft = c.net; let ordLeft = c.orders
+    let peak = ws[0]
+    for (const x of ws) if (x.w > peak.w) peak = x
+    const rows = ws.map((x) => {
+      const net = Math.round(c.net * (x.w / tw)); const orders = Math.round(c.orders * (x.w / tw))
+      netLeft -= net; ordLeft -= orders
+      return { branch_id: c.branch_id, sale_date: c.sale_date, hour: x.hour, channel: c.channel, orders, net }
+    })
+    const pk = rows.find((x) => x.hour === peak.hour)!
+    pk.net += netLeft; pk.orders = Math.max(0, pk.orders + ordLeft)
+    for (const x of rows) if (x.net > 0 || x.orders > 0) out.push(x)
+  }
+  return out
 }
 function demoLaunches(): Launch[] {
   return [{ id: 'demo-l1', name: 'Xôi mặn đặc biệt (minh họa)', item_codes: ['NEW01'], launch_date: addDays(today(), -21), target_qty_per_day: 30, note: '', is_active: true }]

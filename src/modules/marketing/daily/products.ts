@@ -69,8 +69,16 @@ interface Acc {
   mix: Map<string, { label: string; rev: number }>
 }
 
+/** Bỏ chi nhánh đã đóng (không có số kênh trong 7 ngày đến D) để không kéo lệch nền so sánh. */
+function openBranchItems(data: { channels: { branch_id: string; sale_date: string }[]; items: ItemDay[] }, D: string): ItemDay[] {
+  const from7 = addDays(D, -7)
+  const active = new Set<string>()
+  for (const r of data.channels) if (r.sale_date >= from7 && r.sale_date <= D) active.add(r.branch_id)
+  return active.size ? data.items.filter((r) => active.has(r.branch_id)) : data.items
+}
+
 export const buildProductReport: BuildProductReport = (data, date) => {
-  const retail = retailItems(data.items)
+  const retail = retailItems(openBranchItems(data, date))
   const { date: D, lag } = resolveItemDate(retail, date)
   const from7 = addDays(D, -6)
   const baseFrom = addDays(D, -34), baseTo = addDays(D, -7)

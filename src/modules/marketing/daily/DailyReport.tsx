@@ -1,192 +1,281 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useAuth } from '../../../core/auth'
-import { addDays, num, pct, short, vnDate } from '../../../core/format'
-import { Empty, ErrorBox, Loading, Modal, PageHead, useAsync, useToast } from '../../../core/ui'
+import { addDays, iso, num, pct, short } from '../../../core/format'
+import { Empty, ErrorBox, Loading, Modal, useAsync, useToast } from '../../../core/ui'
 import { latestSaleDate, listLaunches, loadDailyData } from './api'
+import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
+import { buildHourReport } from './hours'
+import HoursSection from './HoursSection'
 import { buildInsights, summaryText } from './insights'
-import Launches, { SectionError, ddmm, signedPct, signedShort, toneColor, weekday, weekdayShort, type LaunchEval } from './Launches'
+import Launches, { SectionError, ddmm, signedPct, signedShort, toneColor, weekday, type LaunchEval } from './Launches'
+import { buildPeriodProducts, buildPeriodReport, buildShortInsights, makePeriod } from './period'
 import { buildProductReport, evaluateLaunch } from './products'
 import { buildDailyReport } from './report'
-import type { Compare, DailyReport as Report, Insight, Level, ProductClass, ProductReport, ProductRow, SegmentRow } from './types'
+import type { DailyData, Level, Mode, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass, ProductReport, ShortInsight } from './types'
 
-const LEVEL: Record<Level, { label: string; cls: string; color: string; bg: string }> = {
-  alarm: { label: 'Báo động', cls: 'mem-tag-danger', color: 'var(--mem-danger)', bg: '#fff0ec' },
-  watch: { label: 'Cần chú ý', cls: 'mem-tag-warning', color: '#d59a32', bg: '#fff5e5' },
-  ok: { label: 'Ổn', cls: 'mem-tag-success', color: '#3b9260', bg: '#e9f6ec' },
-  good: { label: 'Tốt', cls: 'mem-tag-success', color: 'var(--mem-green)', bg: '#e9f6ec' },
-  unknown: { label: 'Chưa đủ dữ liệu', cls: 'mem-tag-neutral', color: '#b7c3bd', bg: '#eef2ed' },
+const LEVEL: Record<Level, { label: string; color: string; bg: string; ink: string }> = {
+  alarm: { label: 'Báo động', color: 'var(--mem-danger)', bg: '#fff0ec', ink: '#b3261e' },
+  watch: { label: 'Cần chú ý', color: '#d59a32', bg: '#fff5e5', ink: '#9a6b14' },
+  ok: { label: 'Ổn', color: '#3b9260', bg: '#e9f6ec', ink: '#2f7a50' },
+  good: { label: 'Tốt', color: 'var(--mem-green)', bg: '#e9f6ec', ink: 'var(--mem-green)' },
+  unknown: { label: 'Chưa đủ số', color: '#b7c3bd', bg: '#eef2ed', ink: '#5c7069' },
 }
-const LevelTag = ({ level }: { level: Level }) => <span className={`mem-tag ${LEVEL[level].cls}`}>{LEVEL[level].label}</span>
+const Dot = ({ level }: { level: Level }) => <span className="rp-dot" style={{ background: LEVEL[level].color }} aria-label={LEVEL[level].label} />
 
 const CLS: Record<ProductClass, { label: string; cls: string }> = {
   core: { label: 'Chủ lực', cls: 'mem-tag-success' }, rising: { label: 'Đang tăng', cls: 'mem-tag-success' },
   falling: { label: 'Đang giảm', cls: 'mem-tag-danger' }, weak: { label: 'Yếu', cls: 'mem-tag-warning' },
   new: { label: 'Món mới', cls: 'mem-tag-neutral' }, normal: { label: 'Bình thường', cls: 'mem-tag-neutral' },
 }
-
 type ProdTab = 'top' | 'rising' | 'falling' | 'weak' | 'fresh'
-const PROD_TABS: [ProdTab, string, string][] = [
-  ['top', 'Bán chạy', 'Chưa có món nào'],
-  ['rising', 'Đang tăng', 'Không có món nào tăng rõ so với 4 tuần trước'],
-  ['falling', 'Đang giảm', 'Không có món nào giảm rõ so với 4 tuần trước'],
-  ['weak', 'Yếu', 'Không có món nào bán yếu'],
-  ['fresh', 'Món mới', 'Không có món mới bắt đầu bán gần đây'],
-]
+const PROD_TABS: [ProdTab, string][] = [['top', 'Bán chạy'], ['rising', 'Đang tăng'], ['falling', 'Đang giảm'], ['weak', 'Yếu'], ['fresh', 'Món mới']]
+const MODES: [Mode, string][] = [['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng']]
 
 /** Kết quả một phép tính: giá trị hoặc lỗi (hàm tính toán ném lỗi không được làm sập trang). */
 interface Safe<T> { v: T | null; err: unknown }
 function safe<T>(f: () => T): Safe<T> {
   try { return { v: f(), err: null } } catch (e) { return { v: null, err: e } }
 }
+const fail = <T,>(err: unknown): Safe<T> => ({ v: null, err })
 
-const change = (v: number, base: number | null) => (base == null || !base ? null : (v - base) / base)
+/* ---------- Ngày ---------- */
+const dowMon = (s: string) => (new Date(`${s}T00:00:00`).getDay() + 6) % 7 // 0 = thứ Hai
+const monday = (s: string) => addDays(s, -dowMon(s))
+const monthEnd = (s: string) => { const [y, m] = s.split('-').map(Number); return iso(new Date(y, m, 0)) }
+/** Lùi/tiến một kỳ: ngày ±1; tuần → Chủ nhật tuần trước/sau; tháng → ngày cuối tháng trước/sau. */
+function stepDate(mode: Mode, date: string, dir: -1 | 1): string {
+  if (mode === 'day') return addDays(date, dir)
+  if (mode === 'week') return dir < 0 ? addDays(monday(date), -1) : addDays(monday(date), 13)
+  return dir < 0 ? addDays(`${date.slice(0, 8)}01`, -1) : monthEnd(addDays(monthEnd(date), 1))
+}
 
-/** Một dòng so sánh trong thẻ KPI: nhãn · ▲/▼ % · (mốc). */
-function CmpLine({ label, value, base, fmt }: { label: string; value: number; base: number | null; fmt: (n: number) => string }) {
-  const c = change(value, base)
+/** ▲ 8% (màu) + nhãn mốc. */
+function Delta({ v, label, small }: { v: number | null; label: string; small?: boolean }) {
   return (
-    <div className="cmp">
-      <span>{label}</span>
-      {c == null ? <span>chưa so được</span> : (
-        <span style={{ whiteSpace: 'nowrap' }} title={`Mốc: ${fmt(base!)}`}>
-          <b style={{ color: toneColor(c) }}>{c >= 0 ? '▲' : '▼'} {signedPct(c)}</b>
-        </span>
-      )}
+    <div className={small ? 'rp-d2' : 'rp-d'}>
+      {v == null ? <span className="m">— so {label}</span> : <><b style={{ color: toneColor(v) }}>{v >= 0 ? '▲' : '▼'} {pct(Math.abs(v))}</b> <span className="m">so {label}</span></>}
     </div>
   )
 }
-
-function KpiCard({ label, cmp, fmt }: { label: string; cmp: Compare; fmt: (n: number) => string }) {
+function Kpi({ label, value, title, main, sub }: { label: string; value: string; title?: string; main?: ReactNode; sub?: ReactNode }) {
   return (
-    <div>
-      <div className="spread" style={{ gap: 6 }}><span className="mem-caption">{label}</span><LevelTag level={cmp.level} /></div>
-      <div className="mem-kpi" style={{ margin: '2px 0 4px' }}>{fmt(cmp.value)}</div>
-      <CmpLine label="Hôm trước" value={cmp.value} base={cmp.prevDay} fmt={fmt} />
-      <CmpLine label="Tuần trước" value={cmp.value} base={cmp.sameWeekdayLastWeek} fmt={fmt} />
-      <CmpLine label="TB 4 cùng thứ" value={cmp.value} base={cmp.sameWeekdayAvg} fmt={fmt} />
+    <div title={title}>
+      <div className="rp-lbl">{label}</div>
+      <div className="mem-kpi" style={{ margin: '1px 0 2px' }}>{value}</div>
+      {main}{sub}
     </div>
   )
 }
+const cmpKpi = (c: PeriodCompare, p: Period, fmt: (n: number) => string) => ({
+  value: fmt(c.value),
+  title: `${p.avgLabel}: ${c.avg == null ? '—' : fmt(c.avg)} · ${p.prevLabel}: ${c.prev == null ? '—' : fmt(c.prev)}`,
+  main: <Delta v={c.pctAvg} label={p.avgLabel} />,
+  sub: <Delta v={c.pctPrev} label={p.prevLabel} small />,
+})
 
-/** Bảng kênh bán / chi nhánh. */
-function SegmentTable({ title, first, rows, caption, compact }: { title: string; first: string; rows: SegmentRow[]; caption?: ReactNode; compact?: boolean }) {
+/** Thẻ tổng quan: mức + 1 câu + 4 ô số. */
+function Overview({ r, forecast, onCopy, mode }: { r: PeriodReport; forecast: ReturnType<typeof buildDailyReport>['forecast'] | null; onCopy: () => void; mode: Mode }) {
+  const p = r.period
+  const lv: Level = r.hasData ? r.retail.net.level : 'unknown'
+  const L = LEVEL[lv]
+  const a = r.retail.net.pctAvg
+  const sentence = !r.hasData
+    ? `Chưa có doanh thu ${p.label}. Số liệu iPOS có thể chưa về.`
+    : `Bán lẻ ${p.label}: ${short(r.retail.net.value)}${a == null ? '' : `, ${signedPct(a)} so ${p.avgLabel}`}`
+  const perDay = p.days > 0 ? r.retail.net.value / p.days : 0
   return (
-    <div className="mem-card stack" style={{ gap: 8 }}>
-      <div className="section-title">{title}</div>
-      {!rows.length ? <Empty title="Không có doanh thu trong ngày" /> : (
-        <div className="table-wrap"><table className="tbl keep">
-          <thead><tr><th>{first}</th><th className="num">Doanh thu</th>{!compact && <th className="num">Tỉ trọng</th>}<th className="num">vs TB cùng thứ</th>
-            <th className="num">Chênh lệch</th>{!compact && <><th className="num">Đơn</th><th className="num">TB/đơn</th></>}</tr></thead>
-          <tbody>{rows.map((r) => (
-            <tr key={r.key}>
-              <td title={LEVEL[r.net.level].label} style={{ whiteSpace: 'nowrap' }}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 4, marginRight: 6, background: LEVEL[r.net.level].color }} /><b>{r.label}</b></td>
-              <td className="num" data-label="Doanh thu" title={num(r.net.value)}>{short(r.net.value)}</td>
-              {!compact && <td className="num" data-label="Tỉ trọng">{pct(r.share)}</td>}
-              <td className="num" data-label="vs TB cùng thứ" style={{ color: toneColor(r.net.pctVsSameWeekdayAvg), fontWeight: 700 }}>
-                {r.net.pctVsSameWeekdayAvg == null ? '—' : signedPct(r.net.pctVsSameWeekdayAvg)}</td>
-              <td className="num" data-label="Chênh lệch" style={{ color: toneColor(r.contribution), fontWeight: 700 }}>{r.contribution == null ? '—' : signedShort(r.contribution)}</td>
-              {!compact && <td className="num" data-label="Đơn">{num(r.orders.value)}</td>}
-              {!compact && <td className="num" data-label="TB/đơn">{r.aov == null ? '—' : short(r.aov)}</td>}
-            </tr>
-          ))}</tbody>
-        </table></div>
-      )}
-      {caption && <div className="mem-caption">{caption}</div>}
-    </div>
-  )
-}
-
-function DayChart({ r }: { r: Report }) {
-  const max = Math.max(0, ...r.series.map((p) => Math.max(p.retail, p.sameWeekdayAvg ?? 0)))
-  return (
-    <div className="mem-card stack" style={{ gap: 8, height: '100%', boxSizing: 'border-box' }}>
-      <div className="section-title">Doanh thu bán lẻ 28 ngày</div>
-      {!r.series.length ? <Empty title="Chưa có số liệu" /> : (
-        <div className="bars" style={{ gap: 2, height: 'auto', flex: 1, minHeight: 120 }} role="img" aria-label={`Doanh thu bán lẻ 28 ngày đến ${vnDate(r.date)}`}>
-          {r.series.map((p) => {
-            const on = p.date === r.date
-            return (
-              <div key={p.date} className="col" title={`${weekday(p.date)} ${ddmm(p.date)}: ${short(p.retail)} · ${num(p.orders)} đơn${p.sameWeekdayAvg != null ? ` · TB cùng thứ ${short(p.sameWeekdayAvg)}` : ''}${p.b2b ? ` · B2B ${short(p.b2b)} (không vẽ)` : ''}`}>
-                {on && <span className="x" style={{ fontWeight: 800, color: 'var(--mem-ink)' }}>{short(p.retail)}</span>}
-                <div className="pair" style={{ position: 'relative' }}>
-                  <div className="b rev" style={{ width: '72%', maxWidth: 26, height: max ? `${(p.retail / max) * 100}%` : 0, background: on ? 'var(--mem-green)' : undefined, opacity: on ? 1 : 0.5 }} />
-                  {p.sameWeekdayAvg != null && max > 0 && (
-                    <div aria-hidden style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', width: '90%', maxWidth: 32, height: 2, borderRadius: 1, background: 'var(--mem-ink)', opacity: 0.55, bottom: `calc(${(p.sameWeekdayAvg / max) * 100}% - 1px)` }} />
-                  )}
-                </div>
-                <span className="x" style={on ? { fontWeight: 800, color: 'var(--mem-ink)' } : weekdayShort(p.date) === weekdayShort(r.date) ? undefined : { visibility: 'hidden' }}>{weekdayShort(p.date) === weekdayShort(r.date) ? ddmm(p.date) : '·'}</span>
-              </div>
-            )
-          })}
+    <div className="mem-card" style={{ borderLeft: `4px solid ${L.color}` }}>
+      <div className="rp-sum">
+        <span className="rp-pill" style={{ background: L.bg, color: L.ink }}>{L.label}</span>
+        <div className="rp-sent">{sentence}
+          {mode === 'day' && r.b2b.net > 0 && <span className="mem-caption" style={{ fontWeight: 500 }}> · B2B {short(r.b2b.net)} riêng</span>}
+        </div>
+        <button className="mem-btn mem-btn-sm" onClick={onCopy} title="Chép đoạn tóm tắt để gửi Zalo">Chép báo cáo</button>
+      </div>
+      {r.hasData && (
+        <div className="kpi-strip">
+          <Kpi label="Doanh thu bán lẻ" {...cmpKpi(r.retail.net, p, short)} />
+          <Kpi label="Số đơn" {...cmpKpi(r.retail.orders, p, num)} />
+          <Kpi label="TB/đơn" {...cmpKpi(r.retail.aov, p, short)} />
+          {mode === 'day' ? (
+            <Kpi label={forecast ? `Dự báo ${weekday(forecast.date)} ${ddmm(forecast.date)}` : 'Dự báo ngày mai'} value={forecast ? short(forecast.expected) : '—'}
+              title={forecast?.basis} main={<div className="rp-d"><span className="m">{forecast ? `khoảng ${short(forecast.low)}–${short(forecast.high)}` : 'chưa đủ dữ liệu'}</span></div>} />
+          ) : r.b2b.net > 0 ? (
+            <Kpi label="B2B (tính riêng)" value={short(r.b2b.net)} main={<div className="rp-d"><span className="m">{num(r.b2b.orders)} đơn · không vào so sánh</span></div>} />
+          ) : (
+            <Kpi label="TB mỗi ngày" value={short(perDay)} main={<div className="rp-d"><span className="m">{p.days} ngày trong kỳ</span></div>} />
+          )}
         </div>
       )}
-      <div className="legend" style={{ flexWrap: 'wrap', fontSize: 11 }}>
-        <span><i style={{ background: '#4d9d75', opacity: 0.5 }} />Doanh thu bán lẻ</span>
-        <span><i style={{ background: 'var(--mem-green)' }} />Ngày đang xem</span>
-        <span><i style={{ background: 'var(--mem-ink)', opacity: 0.55, height: 2, verticalAlign: 'middle' }} />TB 4 cùng thứ trước đó</span>
-      </div>
     </div>
   )
 }
 
-function ProductSection({ p }: { p: ProductReport }) {
-  const [tab, setTab] = useState<ProdTab>('top')
-  const rows: ProductRow[] = p[tab]
-  const empty = PROD_TABS.find((t) => t[0] === tab)![2]
+/** Tập trung: tối đa 4 dòng gọn, bấm để xem chi tiết. */
+function Focus({ items }: { items: ShortInsight[] }) {
+  const [open, setOpen] = useState<number | null>(null)
   return (
-    <div className="mem-card stack" style={{ gap: 8 }}>
-      <div className="spread">
-        <div className="section-title">Sản phẩm <span className="mem-caption" style={{ fontWeight: 500 }}>· 7 ngày {ddmm(addDays(p.date, -6))}–{ddmm(p.date)} so TB 4 tuần trước{p.chainPct7 != null && <> · cả chuỗi <b style={{ color: toneColor(p.chainPct7) }}>{signedPct(p.chainPct7)}</b></>}</span></div>
-        <div className="seg scroll" role="tablist" aria-label="Nhóm sản phẩm">
-          {PROD_TABS.map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k !== 'top' && p[k].length ? ` (${p[k].length})` : ''}</button>
-          ))}
-        </div>
-      </div>
-      {!rows.length ? <Empty title={empty} /> : (
-        <div className="table-wrap"><table className="tbl keep">
-          <thead><tr><th>Món</th><th className="num">Doanh thu 7 ngày</th><th className="num">SL 7 ngày</th><th className="num">Tỉ trọng</th><th className="num">vs 4 tuần trước</th><th>Kênh chính</th><th>Phân loại</th></tr></thead>
-          <tbody>{rows.map((r) => {
-            const top = r.channelMix[0]
-            return (
-              <tr key={r.code}>
-                <td><b>{r.name || r.code}</b> <span className="mem-caption">{r.code}</span></td>
-                <td className="num" data-label="Doanh thu 7 ngày" title={num(r.revenue7)}>{short(r.revenue7)}</td>
-                <td className="num" data-label="SL 7 ngày">{num(r.qty7)}</td>
-                <td className="num" data-label="Tỉ trọng">{pct(r.share7)}</td>
-                <td className="num" data-label="vs 4 tuần trước" style={{ color: toneColor(r.pct7), fontWeight: 700 }}
-                  title={[r.contribution7 == null ? '' : `Chênh ${signedShort(r.contribution7)} / 7 ngày`, r.rel7 == null ? '' : `So với xu hướng chung của chuỗi: ${signedPct(r.rel7)}`].filter(Boolean).join(' · ') || undefined}>
-                  {r.pct7 == null ? '—' : signedPct(r.pct7)}
-                  {r.rel7 != null && p.chainPct7 != null && <span className="mem-caption" style={{ color: toneColor(r.rel7), fontWeight: 600 }}> ({signedPct(r.rel7)} so chuỗi)</span>}</td>
-                <td data-label="Kênh chính">{top ? `${top.label} ${pct(top.share)}` : '—'}</td>
-                <td data-label="Phân loại"><span className={`mem-tag ${CLS[r.cls].cls}`}>{CLS[r.cls].label}</span></td>
-              </tr>
-            )
-          })}</tbody>
-        </table></div>
-      )}
-      {p.itemsLag && <div className="mem-caption">Số liệu món mới đến ngày {ddmm(p.date)} (về trễ hơn doanh thu kênh 1 ngày). Không gồm B2B.</div>}
-    </div>
-  )
-}
-
-function InsightList({ items }: { items: Insight[] }) {
-  return (
-    <div className="mem-card stack" style={{ gap: 8 }}>
-      <div className="section-title">Tập trung vào đâu</div>
-      {!items.length ? <div className="mem-caption">Chưa có điểm nào nổi bật cần chú ý.</div> : (
-        <div className="ins-grid">{items.map((x, i) => (
-          <div key={i} style={{ borderLeft: `3px solid ${LEVEL[x.level].color}` }}>
-            <b style={{ fontSize: 13 }}>{x.title}</b>
-            {x.detail && <div style={{ fontSize: 12.5, marginTop: 2, color: '#4a5d55' }}>{x.detail}</div>}
-          </div>
+    <div className="mem-card stack" style={{ gap: 4 }}>
+      <div className="section-title">Tập trung</div>
+      {!items.length ? <div className="mem-caption">Không có điểm nào nổi bật cần chú ý.</div> : (
+        <div className="rp-focus">{items.slice(0, 4).map((x, i) => (
+          <button key={i} className="rp-fi" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} title={x.detail ? 'Bấm để xem chi tiết' : undefined}>
+            <Dot level={x.level} />
+            <span style={{ minWidth: 0 }}>
+              <b>{x.title}</b> <span className="s">{x.short}</span>
+              {open === i && x.detail && <span className="det">{x.detail}</span>}
+            </span>
+          </button>
         ))}</div>
       )}
     </div>
   )
 }
 
-/** Marketing · Báo cáo kinh doanh ngày: tình hình bán lẻ so với cùng thứ, kênh, chi nhánh, món, sản phẩm mới. */
+/** Thẻ biểu đồ toàn chiều ngang: so theo thứ (tuần này / tuần trước / TB 4 tuần), lũy kế tháng, 12 tuần. */
+type ChartTab = 'weekday' | 'cum' | 'weeks'
+function TrendCard({ r, mode }: { r: PeriodReport; mode: Mode }) {
+  const tabs: [ChartTab, string][] = mode === 'month' ? [['cum', 'Lũy kế tháng'], ['weeks', '12 tuần'], ['weekday', 'Theo thứ']] : [['weekday', 'Theo thứ'], ['weeks', '12 tuần']]
+  const [tab, setTab] = useState<ChartTab>(tabs[0][0])
+  const t = tabs.some((x) => x[0] === tab) ? tab : tabs[0][0]
+  const to = r.period.to
+  const mNow = Number(to.slice(5, 7))
+  const mPrev = mNow === 1 ? 12 : mNow - 1
+
+  let legend: ReactNode, chart: ReactNode
+  if (t === 'weekday') {
+    legend = <Legend items={[{ label: 'Tuần này', color: C_CUR }, { label: 'Tuần trước', color: C_PREV }, { label: 'TB 4 tuần', color: C_AVG, kind: 'tick' }]} />
+    const groups: BarGroup[] = r.weekdays.map((d) => ({
+      key: d.date, label: d.label, sub: ddmm(d.date), hl: d.date === to,
+      bars: [{ v: d.cur, color: C_CUR }, { v: d.prev, color: C_PREV }], tick: d.avg,
+      top: d.cur != null ? short(d.cur) : undefined,
+      info: (
+        <><b>{d.label} {ddmm(d.date)}</b>: {d.cur == null ? <span className="m">chưa có số</span> : short(d.cur)}
+          <span className="m"> · tuần trước {d.prev == null ? '—' : short(d.prev)} · TB 4 tuần {d.avg == null ? '—' : short(d.avg)}</span>
+          {d.cur != null && d.avg ? <b style={{ color: toneColor(d.cur - d.avg) }}> {signedPct((d.cur - d.avg) / d.avg)}</b> : null}</>
+      ),
+    }))
+    chart = <GroupBars groups={groups} ariaLabel="Doanh thu bán lẻ theo thứ: tuần này, tuần trước, TB 4 tuần" />
+  } else if (t === 'weeks') {
+    legend = <Legend items={[{ label: 'Tuần đang xem', color: C_CUR }, { label: 'Tuần khác', color: C_PREV }, { label: 'Quy ra 7 ngày', color: C_CUR, kind: 'dash' }]} />
+    const curWeek = monday(to)
+    const groups: BarGroup[] = r.weeks.map((w) => {
+      const on = w.weekStart === curWeek
+      return {
+        key: w.weekStart, label: ddmm(w.weekStart), hl: on,
+        bars: [{ v: w.retail, color: on ? C_CUR : C_PREV, ghost: w.days > 0 && w.days < 7 ? w.perDay * 7 : null }],
+        top: short(w.retail),
+        info: <><b>{w.label}</b>: {short(w.retail)} <span className="m">· {w.days} ngày · {short(w.perDay)}/ngày</span></>,
+      }
+    })
+    chart = <GroupBars groups={groups} ariaLabel="Doanh thu bán lẻ 12 tuần gần nhất" />
+  } else {
+    legend = <Legend items={[{ label: `Tháng ${mNow}`, color: C_CUR, kind: 'line' }, { label: `Tháng ${mPrev}`, color: C_PREV, kind: 'line' }]} />
+    const pts = r.cumulative
+    chart = (
+      <LineChart xs={pts.map((p) => p.day)} ariaLabel="Doanh thu bán lẻ lũy kế theo ngày trong tháng"
+        series={[{ key: 'prev', label: `T${mPrev}`, color: C_PREV, values: pts.map((p) => p.prev) }, { key: 'cur', label: `T${mNow}`, color: C_CUR, values: pts.map((p) => p.cur) }]}
+        info={(i) => {
+          const p = pts[i]
+          return (
+            <><b>Ngày {p.day}</b>: tháng {mNow} {p.cur == null ? <span className="m">chưa có</span> : short(p.cur)}
+              <span className="m"> · tháng {mPrev} {p.prev == null ? '—' : short(p.prev)}</span>
+              {p.cur != null && p.prev ? <b style={{ color: toneColor(p.cur - p.prev) }}> {signedPct((p.cur - p.prev) / p.prev)}</b> : null}</>
+          )
+        }} />
+    )
+  }
+  return (
+    <div className="mem-card stack" style={{ gap: 6 }}>
+      <div className="rp-ch-head">
+        <div className="row" style={{ gap: 10 }}>
+          <div className="section-title">{mode === 'month' ? 'So sánh theo tháng' : 'So sánh theo tuần'}</div>
+          <div className="seg rp-seg-sm" role="tablist" aria-label="Kiểu biểu đồ">
+            {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={t === k} className={t === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+          </div>
+        </div>
+        {legend}
+      </div>
+      {chart}
+    </div>
+  )
+}
+
+/** Bảng kênh / chi nhánh: 4 cột, chi tiết trong tooltip của dòng. */
+function SegTable({ title, rows, p }: { title: string; rows: PeriodSegment[]; p: Period }) {
+  return (
+    <div className="mem-card stack" style={{ gap: 6 }}>
+      <div className="section-title">{title}</div>
+      {!rows.length ? <div className="mem-caption">Không có doanh thu trong kỳ.</div> : (
+        <div className="table-wrap"><table className="tbl keep">
+          <thead><tr><th>{title === 'Kênh bán' ? 'Kênh' : 'Chi nhánh'}</th><th className="num">Doanh thu</th><th className="num" title={`So với ${p.avgLabel}`}>vs TB</th><th className="num" title={`Doanh thu trừ ${p.avgLabel}`}>Chênh lệch</th></tr></thead>
+          <tbody>{rows.map((s) => (
+            <tr key={s.key} title={`${num(s.orders)} đơn · TB/đơn ${s.aov == null ? '—' : short(s.aov)} · tỉ trọng ${pct(s.share)} · ${p.prevLabel} ${s.net.pctPrev == null ? '—' : signedPct(s.net.pctPrev)}`}>
+              <td style={{ whiteSpace: 'nowrap' }}><Dot level={s.net.level} /> <b>{s.label}</b></td>
+              <td className="num">{short(s.net.value)}</td>
+              <td className="num" style={{ color: toneColor(s.net.pctAvg), fontWeight: 700 }}>{s.net.pctAvg == null ? '—' : signedPct(s.net.pctAvg)}</td>
+              <td className="num" style={{ color: toneColor(s.contribution), fontWeight: 700 }}>{s.contribution == null ? '—' : signedShort(s.contribution)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  )
+}
+
+function ProductSection({ p, period }: { p: ProductReport; period: Period }) {
+  const [tab, setTab] = useState<ProdTab>('top')
+  const rows = p[tab].slice(0, 10)
+  const day = period.mode === 'day'
+  const caption = `${day ? `7 ngày đến ${ddmm(p.date)} so TB 4 tuần` : `${period.label} so ${period.prevLabel}`}${p.itemsLag ? ` · số món đến ${ddmm(p.date)}` : ''}`
+  return (
+    <div className="mem-card stack" style={{ gap: 6 }}>
+      <div className="rp-ch-head">
+        <div className="section-title">Sản phẩm <span className="mem-caption" style={{ fontWeight: 500 }}>· {caption}{p.chainPct7 != null && <> · chuỗi <b style={{ color: toneColor(p.chainPct7) }}>{signedPct(p.chainPct7)}</b></>}</span></div>
+        <div className="seg scroll rp-seg-sm" role="tablist" aria-label="Nhóm sản phẩm">
+          {PROD_TABS.map(([k, l]) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k !== 'top' && p[k].length ? ` (${p[k].length})` : ''}</button>
+          ))}
+        </div>
+      </div>
+      {!rows.length ? <div className="mem-caption" style={{ padding: '6px 0' }}>Không có món nào trong nhóm này.</div> : (
+        <div className="table-wrap"><table className="tbl keep">
+          <thead><tr><th>Món</th><th className="num">Doanh thu</th><th className="num">SL</th><th className="num">vs kỳ trước</th><th>Phân loại</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.code} title={`Tỉ trọng ${pct(r.share7)}${r.channelMix[0] ? ` · kênh chính ${r.channelMix[0].label} ${pct(r.channelMix[0].share)}` : ''}`}>
+              <td><b>{r.name || r.code}</b> <span className="mem-caption">{r.code}</span></td>
+              <td className="num">{short(r.revenue7)}</td>
+              <td className="num">{num(r.qty7)}</td>
+              <td className="num" style={{ color: toneColor(r.pct7), fontWeight: 700 }}
+                title={[r.contribution7 == null ? '' : `Chênh ${signedShort(r.contribution7)}`, r.rel7 == null ? '' : `So với xu hướng chuỗi: ${signedPct(r.rel7)}`].filter(Boolean).join(' · ') || undefined}>
+                {r.pct7 == null ? '—' : signedPct(r.pct7)}</td>
+              <td><span className={`mem-tag ${CLS[r.cls].cls}`}>{CLS[r.cls].label}</span></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  )
+}
+
+/** Văn bản chép gửi Zalo cho kỳ tuần/tháng (≤ ~8 dòng). */
+function periodText(r: PeriodReport, ins: ShortInsight[], scope: string): string {
+  const p = r.period
+  const c = r.retail
+  const sp = (v: number | null) => (v == null ? '—' : signedPct(v))
+  const seg = (rows: PeriodSegment[]) => rows.slice(0, 3).map((s) => `${s.label} ${short(s.net.value)} (${sp(s.net.pctAvg)})`).join(', ')
+  const lines = [
+    `BÁO CÁO KINH DOANH · ${p.label} · ${scope}`,
+    `Bán lẻ: ${short(c.net.value)} (${sp(c.net.pctAvg)} so ${p.avgLabel}; ${sp(c.net.pctPrev)} so ${p.prevLabel})`,
+    `Đơn: ${num(c.orders.value)} (${sp(c.orders.pctAvg)}) · TB/đơn ${short(c.aov.value)} (${sp(c.aov.pctAvg)})${r.b2b.net > 0 ? ` · B2B ${short(r.b2b.net)}` : ''}`,
+  ]
+  if (r.channels.length) lines.push(`Kênh: ${seg(r.channels)}`)
+  if (r.branches.length > 1) lines.push(`Chi nhánh: ${seg(r.branches)}`)
+  if (ins.length) lines.push('Tập trung:', ...ins.slice(0, 3).map((x) => `- ${x.title}: ${x.short}`))
+  return lines.slice(0, 9).join('\n')
+}
+
+/** Marketing · Báo cáo kinh doanh: ngày / tuần / tháng. */
 export default function DailyReport() {
   const { branches, can } = useAuth()
   const toast = useToast()
@@ -194,139 +283,116 @@ export default function DailyReport() {
   const shops = useMemo(() => branches.filter((b) => b.is_active && !/công ty/i.test(b.name)), [branches])
   const branchNames = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
   const [branch, setBranch] = useState('')
+  const [mode, setMode] = useState<Mode>('day')
   const [date, setDate] = useState<string | null>(null)
   const [copyText, setCopyText] = useState<string | null>(null)
 
   const latest = useAsync(() => latestSaleDate(), [])
   useEffect(() => { if (!date && latest.data) setDate(latest.data) }, [latest.data, date])
   const launches = useAsync(() => listLaunches(), [])
-  const d = useAsync(async () => (date ? { key: `${branch}|${date}`, data: await loadDailyData(addDays(date, -70), date, branch) } : null), [branch, date])
-  const ready = d.data && date && d.data.key === `${branch}|${date}` ? d.data.data : null
+  const d = useAsync(async () => (date ? { key: `${branch}|${date}`, data: await loadDailyData(addDays(date, -120), date, branch) } : null), [branch, date])
+  const ready: DailyData | null = d.data && date && d.data.key === `${branch}|${date}` ? d.data.data : null
 
   const calc = useMemo(() => {
     if (!ready || !date) return null
-    const report = safe(() => buildDailyReport(ready, date, branchNames))
-    const products = safe(() => buildProductReport(ready, date))
-    const evals: LaunchEval[] = (launches.data ?? []).filter((l) => l.is_active && l.launch_date <= date).map((l) => {
-      const r = safe(() => evaluateLaunch(ready, l, date))
+    const period = safe(() => makePeriod(mode, date))
+    const report = safe(() => buildPeriodReport(ready, mode, date, branchNames))
+    const per = report.v?.period ?? period.v // kỳ thật (tuần/tháng có thể lùi về ngày cuối có số)
+    const products = per ? safe(() => buildPeriodProducts(ready, per)) : fail<ProductReport>(period.err)
+    const hours = per ? safe(() => buildHourReport(ready.hours ?? [], per)) : fail<ReturnType<typeof buildHourReport>>(period.err)
+    const to = per?.to ?? date
+    const evals: LaunchEval[] = (launches.data ?? []).filter((l) => l.is_active && l.launch_date <= to).map((l) => {
+      const r = safe(() => evaluateLaunch(ready, l, to))
       return { launch: l, result: r.v, error: r.err }
     })
     const results = evals.flatMap((e) => (e.result ? [e.result] : []))
-    const insights: Safe<Insight[]> = report.v && products.v ? safe(() => buildInsights(report.v!, products.v!, results)) : { v: null, err: null }
-    const summary: Safe<string> = report.v && products.v ? safe(() => summaryText(report.v!, products.v!, insights.v ?? [])) : { v: null, err: null }
-    return { report, products, evals, insights, summary }
-  }, [ready, date, branchNames, launches.data])
+    const insights = report.v && products.v ? safe(() => buildShortInsights(report.v!, products.v!, results, hours.v)) : fail<ShortInsight[]>(report.err ?? products.err)
+    const daily = mode === 'day' ? safe(() => buildDailyReport(ready, date, branchNames)) : null
+    return { period, report, products, hours, evals, results, insights, daily }
+  }, [ready, date, mode, branchNames, launches.data])
 
   async function copy() {
-    const t = calc?.summary.v
-    if (!t) { toast('Chưa có nội dung báo cáo để chép', true); return }
-    try { await navigator.clipboard.writeText(t); toast('Đã chép báo cáo, dán vào Zalo để gửi') } catch { setCopyText(t) }
+    if (!calc || !ready || !date) return
+    const t = safe(() => {
+      if (mode === 'day') {
+        const dr = calc.daily?.v ?? buildDailyReport(ready, date, branchNames)
+        const pr = buildProductReport(ready, date)
+        return summaryText(dr, pr, buildInsights(dr, pr, calc.results))
+      }
+      if (!calc.report.v) throw calc.report.err
+      return periodText(calc.report.v, calc.insights.v ?? [], branch ? branchNames.get(branch) ?? '' : 'Toàn chuỗi')
+    })
+    if (!t.v) { toast('Chưa tạo được nội dung báo cáo', true); return }
+    try { await navigator.clipboard.writeText(t.v); toast('Đã chép báo cáo, dán vào Zalo để gửi') } catch { setCopyText(t.v) }
   }
 
   const maxDate = latest.data ?? undefined
-  const controls = date && (
-    <>
-      <div className="row" style={{ gap: 6 }}>
-        <button className="mem-btn mem-btn-sm" aria-label="Ngày trước" onClick={() => setDate(addDays(date, -1))}>‹</button>
-        <b style={{ minWidth: 60, textAlign: 'center' }}>{weekday(date)}</b>
-        <input type="date" className="input" style={{ width: 'auto', minHeight: 36 }} value={date} max={maxDate} aria-label="Chọn ngày"
-          onChange={(e) => e.target.value && setDate(maxDate && e.target.value > maxDate ? maxDate : e.target.value)} />
-        <button className="mem-btn mem-btn-sm" aria-label="Ngày sau" disabled={!maxDate || date >= maxDate} onClick={() => setDate(addDays(date, 1))}>›</button>
-        {maxDate && date < maxDate && <button className="mem-btn mem-btn-sm" onClick={() => setDate(maxDate)}>Mới nhất</button>}
+  const go = (dir: -1 | 1) => date && setDate((() => { const n = stepDate(mode, date, dir); return maxDate && n > maxDate ? maxDate : n })())
+  const head = (
+    <div className="rp-head">
+      <h1 className="page-title">Báo cáo kinh doanh</h1>
+      <div className="seg" role="tablist" aria-label="Kỳ báo cáo">
+        {MODES.map(([k, l]) => <button key={k} role="tab" aria-selected={mode === k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}
       </div>
+      {date && (
+        <div className="rp-nav">
+          <button className="mem-btn mem-btn-sm" aria-label="Kỳ trước" onClick={() => go(-1)}>‹</button>
+          <input type="date" className="input" value={date} max={maxDate} aria-label="Chọn ngày"
+            onChange={(e) => e.target.value && setDate(maxDate && e.target.value > maxDate ? maxDate : e.target.value)} />
+          <button className="mem-btn mem-btn-sm" aria-label="Kỳ sau" disabled={!maxDate || date >= maxDate} onClick={() => go(1)}>›</button>
+          {maxDate && date < maxDate && <button className="mem-btn mem-btn-sm" onClick={() => setDate(maxDate)}>Mới nhất</button>}
+        </div>
+      )}
       {shops.length > 1 && (
-        <div className="chip-row">
+        <div className="chip-row rp-chips">
           <button className={`chip ${branch === '' ? 'on' : ''}`} onClick={() => setBranch('')}>Tất cả</button>
           {shops.map((b) => <button key={b.id} className={`chip ${branch === b.id ? 'on' : ''}`} onClick={() => setBranch(b.id)}>{b.name}</button>)}
         </div>
       )}
-    </>
+    </div>
   )
 
   let body: ReactNode
   if (latest.loading) body = <Loading />
   else if (latest.error) body = <ErrorBox error={latest.error} retry={latest.reload} />
-  else if (!latest.data) body = <Empty title="Chưa có doanh thu nào" hint="Doanh thu theo kênh từ iPOS sẽ tự về mỗi sáng. Khi có số liệu, báo cáo ngày sẽ hiện ở đây." />
+  else if (!latest.data) body = <Empty title="Chưa có doanh thu nào" hint="Doanh thu theo kênh từ iPOS sẽ tự về mỗi sáng." />
   else if (d.error) body = <ErrorBox error={d.error} retry={d.reload} />
   else if (!calc || !date || !ready) body = <Loading />
   else {
-    const { report, products, evals, insights } = calc
+    const { period, report, products, hours, evals, insights, daily } = calc
     const r = report.v
+    const per = r?.period ?? period.v
     body = (
       <>
-        {!r ? <SectionError title="Tình hình doanh thu" error={report.err} /> : <Overview r={r} onCopy={() => void copy()} canCopy={!!calc.summary.v} />}
-        {r && r.hasData && (insights.err ? <SectionError title="Tập trung vào đâu" error={insights.err} /> : insights.v && <InsightList items={insights.v} />)}
-        {r && r.hasData && (
-          <>
-            <div className="mem-grid-main">
-              <div className="stack" style={{ gap: 12 }}>
-                <SegmentTable title="Kênh bán" first="Kênh" rows={r.channels}
-                  caption="Chênh lệch = doanh thu kênh trừ TB 4 ngày cùng thứ trước đó. Không gồm B2B." />
-                {r.branches.length > 1 && <SegmentTable title="Chi nhánh" first="Chi nhánh" rows={r.branches} />}
-              </div>
-              <DayChart r={r} />
-            </div>
-          </>
+        {!r ? <SectionError title="Tổng quan" error={report.err} /> : <Overview r={r} mode={mode} forecast={daily?.v?.forecast ?? null} onCopy={() => void copy()} />}
+        {insights.v ? <Focus items={insights.v} /> : <SectionError title="Tập trung" error={insights.err} />}
+        {r && <TrendCard key={mode} r={r} mode={mode} />}
+        {!per ? <SectionError title="Giờ bán" error={period.err} /> : hours.v ? <HoursSection h={hours.v} period={per} /> : <SectionError title="Giờ bán" error={hours.err} />}
+        {r && per && (
+          <div className={r.branches.length > 1 ? 'mem-grid-2' : ''} style={{ gap: 12 }}>
+            <SegTable title="Kênh bán" rows={r.channels} p={per} />
+            {r.branches.length > 1 && <SegTable title="Chi nhánh" rows={r.branches} p={per} />}
+          </div>
         )}
-        {!products.v ? <SectionError title="Sản phẩm" error={products.err} /> : <ProductSection p={products.v} />}
-        <Launches data={ready} date={date} launches={launches.data} launchesError={launches.error} evals={evals} reload={launches.reload} canEdit={canEdit} />
+        {products.v && per ? <ProductSection p={products.v} period={per} /> : <SectionError title="Sản phẩm" error={products.err} />}
+        <Launches data={ready} date={per?.to ?? date} launches={launches.data} launchesError={launches.error} evals={evals} reload={launches.reload} canEdit={canEdit} />
       </>
     )
   }
 
   return (
     <div className="stack dense">
-      <PageHead title="Báo cáo kinh doanh ngày" controls={controls} />
+      {head}
       {body}
       {copyText != null && (
         <Modal title="Chép báo cáo" onClose={() => setCopyText(null)}>
           <div className="stack">
-            <div className="mem-caption">Trình duyệt không cho chép tự động. Hãy chọn hết đoạn dưới đây và chép (Ctrl+C / giữ để chép).</div>
+            <div className="mem-caption">Trình duyệt không cho chép tự động. Hãy chọn hết đoạn dưới đây và chép.</div>
             <textarea className="input" readOnly rows={12} value={copyText} autoFocus onFocus={(e) => e.currentTarget.select()} />
             <div className="row" style={{ justifyContent: 'flex-end' }}><button className="mem-btn" onClick={() => setCopyText(null)}>Đóng</button></div>
           </div>
         </Modal>
       )}
     </div>
-  )
-}
-
-/** Thẻ trạng thái + KPI. */
-function Overview({ r, onCopy, canCopy }: { r: Report; onCopy: () => void; canCopy: boolean }) {
-  const lv = r.hasData ? r.retail.net.level : 'unknown'
-  const L = LEVEL[lv]
-  const wd = weekday(r.date)
-  const p = r.retail.net.pctVsSameWeekdayAvg
-  const sentence = !r.hasData
-    ? `Chưa có doanh thu ${wd} ${ddmm(r.date)}. Số liệu iPOS có thể chưa về.`
-    : `Bán lẻ ${wd} ${ddmm(r.date)}: ${short(r.retail.net.value)}, ${p == null ? 'chưa đủ dữ liệu để so với các tuần trước' : `${signedPct(p)} so với TB 4 ${wd.toLowerCase()} gần nhất`}.`
-  const f = r.forecast
-  return (
-    <>
-      <div className="mem-card" style={{ borderLeft: `5px solid ${L.color}` }}>
-        <div className="spread" style={{ alignItems: 'center', gap: 10 }}>
-          <div className="row" style={{ gap: 12, flexWrap: 'nowrap', minWidth: 0 }}>
-            <span style={{ background: L.bg, color: L.color === '#b7c3bd' ? '#5c7069' : L.color, fontWeight: 850, fontSize: 15, padding: '6px 12px', borderRadius: 10, whiteSpace: 'nowrap' }}>{L.label}</span>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 15, fontWeight: 700 }}>{sentence}</div>
-              {r.b2b.net > 0 && <div className="mem-caption">B2B {short(r.b2b.net)} ({num(r.b2b.orders)} đơn) không tính vào so sánh{r.b2b.avg28 != null ? ` · TB 28 ngày ${short(r.b2b.avg28)}/ngày` : ''}</div>}
-            </div>
-          </div>
-          <button className="mem-btn mem-btn-sm" onClick={onCopy} disabled={!canCopy} title={canCopy ? 'Chép đoạn tóm tắt để gửi Zalo' : 'Chưa có nội dung tóm tắt'}>Chép báo cáo</button>
-        </div>
-        {r.hasData && (
-          <div className="kpi-strip">
-            <KpiCard label="Doanh thu bán lẻ" cmp={r.retail.net} fmt={short} />
-            <KpiCard label="Số đơn" cmp={r.retail.orders} fmt={num} />
-            <KpiCard label="Giá trị TB/đơn" cmp={r.retail.aov} fmt={short} />
-            <div>
-              <span className="mem-caption">Dự báo {f ? `${weekday(f.date)} ${ddmm(f.date)}` : 'ngày mai'}</span>
-              <div className="mem-kpi" style={{ margin: '2px 0 4px' }}>{f ? short(f.expected) : '—'}</div>
-              {f ? <div className="cmp" style={{ display: 'block' }}>Khoảng {short(f.low)} – {short(f.high)}<br />{f.basis}</div> : <div className="cmp">Chưa đủ dữ liệu để dự báo.</div>}
-            </div>
-          </div>
-        )}
-      </div>
-    </>
   )
 }

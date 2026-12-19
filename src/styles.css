@@ -640,3 +640,57 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .cmp { display:flex; justify-content:space-between; gap:6px; font-size:11.5px; color:var(--mem-muted); line-height:1.45; }
 @media (max-width:900px){ .kpi-strip { grid-template-columns:repeat(2,minmax(0,1fr)); } .kpi-strip > div:nth-child(3) { border-left:0; padding-left:0; } .ins-grid { grid-template-columns:1fr; } }
 @media (max-width:600px){ .dense .tbl.keep td:first-child, .dense .tbl.keep th:first-child { position:sticky; left:0; background:#fff; z-index:1; } .dense .tbl.keep td { font-size:12.5px; } }
+
+/* Báo cáo kinh doanh (Marketing) bản gọn: đầu trang 1 hàng, biểu đồ toàn chiều ngang */
+.rp-head { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; }
+.rp-head h1.page-title { font-size:22px; margin:0 4px 0 0; letter-spacing:-.6px; }
+.rp-head .seg button { padding:6px 12px; }
+.rp-nav { display:flex; align-items:center; gap:4px; }
+.rp-nav .input { width:auto; min-height:32px; padding:4px 8px; }
+.rp-chips { gap:6px; }
+.rp-chips .chip { padding:5px 10px; font-size:12px; }
+.rp-seg-sm button { padding:4px 10px; font-size:12px; }
+.rp-sum { display:flex; align-items:center; gap:10px; }
+.rp-pill { font-weight:850; font-size:13px; padding:4px 10px; border-radius:8px; white-space:nowrap; }
+.rp-sent { font-size:15px; font-weight:700; flex:1; min-width:0; }
+.rp-lbl { font-size:11.5px; color:var(--mem-muted); font-weight:700; }
+.rp-d { font-size:12px; line-height:1.4; } .rp-d2 { font-size:11px; line-height:1.4; }
+.rp-d .m, .rp-d2 .m, .rp-info .m { color:var(--mem-muted); font-weight:500; }
+.rp-d2 b { font-weight:700; }
+.kpi-strip > div { padding-bottom:2px; }
+.rp-dot { width:8px; height:8px; border-radius:50%; flex:none; display:inline-block; }
+.rp-focus { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 18px; }
+.rp-fi { display:flex; gap:8px; align-items:baseline; text-align:left; border:0; background:none; padding:5px 6px; border-radius:8px; cursor:pointer; font:inherit; color:inherit; width:100%; }
+.rp-fi:hover { background:#f4f7f3; }
+.rp-fi .rp-dot { transform:translateY(-1px); }
+.rp-fi b { font-size:13px; }
+.rp-fi .s { color:var(--mem-muted); font-size:12.5px; }
+.rp-fi .det { display:block; font-size:12.5px; color:#4a5d55; margin-top:3px; }
+.rp-ch-head { display:flex; justify-content:space-between; align-items:center; gap:6px 12px; flex-wrap:wrap; }
+.rp-info { font-size:12.5px; min-height:19px; line-height:1.5; }
+.rp-svg { display:block; overflow:visible; touch-action:pan-y; }
+.rp-svg text { font-family:var(--mem-font); font-variant-numeric:tabular-nums; }
+.rp-hours { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:20px; align-items:start; }
+.rp-heat { display:grid; gap:2px; }
+.rp-heat .c { height:22px; border-radius:3px; }
+.rp-heat .h { font-size:10px; color:var(--mem-muted); text-align:center; }
+.rp-heat .r { font-size:11px; color:var(--mem-muted); font-weight:700; align-self:center; }
+.rp-slots { display:flex; flex-wrap:wrap; gap:6px; }
+.rp-slot { background:#f3f6f2; border-radius:8px; padding:3px 9px; font-size:12px; white-space:nowrap; }
+.dense .mem-card.rp-err { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; padding:9px 14px; font-size:13px; border-left:4px solid var(--mem-danger); }
+.rp-launch { display:grid; grid-template-columns:minmax(160px,1.2fr) auto 124px minmax(0,1.8fr) auto; grid-template-areas:"name nums spark why act"; gap:6px 16px; align-items:center; padding:8px 0; border-top:1px solid var(--mem-line); }
+.rp-launch-off { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"name act"; padding:6px 0; }
+.rp-n3 { display:flex; gap:16px; }
+.rp-n3 small { display:block; font-size:10.5px; color:var(--mem-muted); font-weight:700; }
+.rp-n3 b { font-size:15px; font-variant-numeric:tabular-nums; }
+.rp-more { border:0; background:#eef2ed; color:#5c7069; border-radius:6px; font:inherit; font-size:11px; font-weight:800; padding:1px 6px; margin-left:6px; cursor:pointer; }
+@media (max-width:1020px){ .rp-hours { grid-template-columns:minmax(0,1fr); } .rp-launch:not(.rp-launch-off) { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"name act" "nums spark" "why why"; } }
+@media (max-width:700px){ .rp-focus { grid-template-columns:minmax(0,1fr); } .rp-sum { flex-wrap:wrap; } .rp-sent { flex-basis:calc(100% - 110px); font-size:14px; } .rp-head h1.page-title { font-size:20px; width:100%; } }
+.dense .tbl .mem-tag { white-space:nowrap; }
+@media (max-width:600px){
+  .dense .table-wrap { overflow-x:auto; }
+  .dense .tbl.keep td:first-child { min-width:132px; white-space:normal !important; }
+  .dense .tbl.keep th, .dense .tbl.keep td { padding-left:6px; padding-right:6px; }
+  .rp-slots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
+  .rp-slot { white-space:normal; font-size:11.5px; }
+}

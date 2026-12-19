@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { addDays, num, pct, short, today, vnDate } from '../../../core/format'
 import { Modal, errText, useToast } from '../../../core/ui'
 import { deleteLaunch, saveLaunch } from './api'
+import { Sparkline } from './charts'
 import type { DailyData, Launch, LaunchResult } from './types'
 
 /* ---------- Tiện ích hiển thị dùng chung cho Báo cáo ngày ---------- */
@@ -20,12 +21,11 @@ export const signedPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${pc
 export const signedShort = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${short(Math.abs(v))}`
 export const toneColor = (v: number | null | undefined) => (v == null || v === 0 || !Number.isFinite(v) ? undefined : v > 0 ? 'var(--mem-green)' : 'var(--mem-danger)')
 
-/** Thẻ báo lỗi cho một phần khi hàm tính toán ném lỗi (trang vẫn chạy tiếp). */
+/** Thẻ báo lỗi gọn cho một phần khi hàm tính toán ném lỗi (trang vẫn chạy tiếp). */
 export function SectionError({ title, error }: { title: string; error: unknown }) {
   return (
-    <div className="mem-card stack" style={{ gap: 10 }}>
-      <div className="section-title">{title}</div>
-      <div className="alert bad" role="alert"><div><div className="t">Chưa tính được phần này</div><div>{errText(error)}</div></div></div>
+    <div className="mem-card rp-err" role="alert" title={errText(error)}>
+      <b>{title}</b><span className="mem-caption">Chưa tính được · {errText(error)}</span>
     </div>
   )
 }
@@ -34,12 +34,12 @@ const VERDICT: Record<LaunchResult['verdict'], { label: string; cls: string }> =
   effective: { label: 'Hiệu quả', cls: 'mem-tag-success' },
   watch: { label: 'Theo dõi', cls: 'mem-tag-warning' },
   weak: { label: 'Chưa hiệu quả', cls: 'mem-tag-danger' },
-  too_early: { label: 'Mới ra, chưa đủ 7 ngày', cls: 'mem-tag-neutral' },
+  too_early: { label: 'Chưa đủ 7 ngày', cls: 'mem-tag-neutral' },
 }
 
 export interface LaunchEval { launch: Launch; result: LaunchResult | null; error: unknown }
 
-/** Sản phẩm mới: thẻ đo hiệu quả từng món + quản lý danh sách (thêm, sửa, xóa). */
+/** Sản phẩm mới: mỗi món một dòng gọn (đánh giá, 3 con số, đường số phần/ngày, lý do chính) + thêm/sửa/xóa. */
 export default function Launches({ data, date, launches, launchesError, evals, reload, canEdit }: {
   data: DailyData; date: string; launches: Launch[] | null; launchesError: unknown; evals: LaunchEval[]; reload: () => void; canEdit: boolean
 }) {
@@ -53,90 +53,72 @@ export default function Launches({ data, date, launches, launchesError, evals, r
     try { await deleteLaunch(l.id); toast('Đã xóa'); reload() } catch (e) { toast(errText(e), true) }
   }
   const actions = (l: Launch) => canEdit && (
-    <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+    <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
       <button className="mem-btn mem-btn-sm" onClick={() => setEditing(l)}>Sửa</button>
-      <button className="mem-btn mem-btn-sm" onClick={() => void remove(l)}>Xóa</button>
+      <button className="mem-btn mem-btn-sm" onClick={() => void remove(l)} aria-label={`Xóa ${l.name}`}>Xóa</button>
     </div>
   )
 
   return (
-    <div className="mem-card stack" style={{ gap: 8 }}>
+    <div className="mem-card stack" style={{ gap: 4 }}>
       <div className="spread">
-        <div className="section-title">Sản phẩm mới <span className="mem-caption" style={{ fontWeight: 500 }}>· hiệu quả từ ngày ra mắt đến {ddmm(date)}</span></div>
-        {canEdit && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => setEditing('new')}>Thêm sản phẩm mới</button>}
+        <div className="section-title" title={`Hiệu quả từ ngày ra mắt đến ${ddmm(date)}. Doanh thu trước/sau ra mắt chỉ để tham khảo, không chứng minh món mới là nguyên nhân.`}>Sản phẩm mới</div>
+        {canEdit && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => setEditing('new')}>+ Thêm</button>}
       </div>
 
       {launchesError ? (
-        <div className="alert bad" role="alert"><div><div className="t">Không tải được danh sách sản phẩm mới</div><div>{errText(launchesError)}</div></div></div>
+        <div className="mem-caption" role="alert" style={{ color: 'var(--mem-danger)' }}>Không tải được danh sách sản phẩm mới · {errText(launchesError)}</div>
       ) : launches == null ? null : !launches.length ? (
-        <div className="empty"><b>Chưa có sản phẩm mới nào</b><div>Khi ra món mới, thêm vào đây (tên, ngày ra mắt, mã món trên iPOS) để theo dõi hiệu quả hằng ngày.</div></div>
+        <div className="mem-caption">Chưa có sản phẩm mới. Thêm món (tên, ngày ra mắt, mã iPOS) để theo dõi hiệu quả hằng ngày.</div>
       ) : (
-        <>
-          {evals.length > 0 && <div className="stack" style={{ gap: 8 }}>{evals.map((e) => <LaunchCard key={e.launch.id} ev={e} actions={actions(e.launch)} />)}</div>}
-          {others.length > 0 && (
-            <div className="table-wrap"><table className="tbl">
-              <thead><tr><th>Sản phẩm</th><th>Ngày ra mắt</th><th>Mã món</th><th>Trạng thái</th>{canEdit && <th />}</tr></thead>
-              <tbody>{others.map((l) => (
-                <tr key={l.id}>
-                  <td><b>{l.name}</b>{l.note && <div className="mem-caption">{l.note}</div>}</td>
-                  <td data-label="Ngày ra mắt">{vnDate(l.launch_date)}</td>
-                  <td data-label="Mã món">{l.item_codes.join(', ')}</td>
-                  <td data-label="Trạng thái">{!l.is_active ? <span className="mem-tag mem-tag-neutral">Ngừng theo dõi</span> : <span className="mem-tag mem-tag-neutral">Ra mắt sau ngày đang xem</span>}</td>
-                  {canEdit && <td>{actions(l)}</td>}
-                </tr>
-              ))}</tbody>
-            </table></div>
-          )}
-        </>
+        <div>
+          {evals.map((e) => <LaunchRow key={e.launch.id} ev={e} actions={actions(e.launch)} />)}
+          {others.map((l) => (
+            <div key={l.id} className="rp-launch rp-launch-off">
+              <div style={{ gridArea: 'name', minWidth: 0 }}><b>{l.name}</b> <span className="mem-caption">· {!l.is_active ? 'ngừng theo dõi' : `ra mắt ${ddmm(l.launch_date)}, sau kỳ đang xem`}</span></div>
+              <div style={{ gridArea: 'act' }}>{actions(l)}</div>
+            </div>
+          ))}
+        </div>
       )}
-      <div className="mem-caption">Kèm đơn = số phần món mới / số đơn bán lẻ cùng ngày. Doanh thu trước/sau ra mắt chỉ để tham khảo, không chứng minh món mới là nguyên nhân.</div>
       {editing && <LaunchForm initial={editing === 'new' ? null : editing} data={data} date={date} onClose={() => setEditing(null)} onSaved={reload} />}
     </div>
   )
 }
 
-function LaunchCard({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
+const n1 = (x: number | null) => (x == null ? '—' : x.toLocaleString('vi-VN', { maximumFractionDigits: 1 }))
+
+function LaunchRow({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
   const { launch: l, result: r, error } = ev
+  const [open, setOpen] = useState(false)
   const v = r ? VERDICT[r.verdict] : null
-  const max = r ? Math.max(0, ...r.series.map((p) => p.qty)) : 0
-  const stat = (label: string, value: string, sub?: string) => (
-    <div style={{ minWidth: 0 }}><div className="mem-caption" style={{ fontSize: 11 }}>{label}</div><div style={{ fontWeight: 850, fontSize: 16 }}>{value}</div>{sub && <div className="mem-caption" style={{ fontSize: 11 }}>{sub}</div>}</div>
-  )
-  const n1 = (x: number | null) => (x == null ? '—' : x.toLocaleString('vi-VN', { maximumFractionDigits: 1 }))
+  const stat = (label: string, value: string, title: string) => <div title={title}><small>{label}</small><b>{value}</b></div>
   return (
-    <div className="stack" style={{ gap: 8, border: '1px solid var(--mem-line)', borderRadius: 12, padding: '10px 12px' }}>
-      <div className="spread" style={{ alignItems: 'flex-start' }}>
-        <div style={{ minWidth: 0 }}>
-          <div className="row" style={{ gap: 8 }}><b style={{ fontSize: 15 }}>{l.name}</b>{v && <span className={`mem-tag ${v.cls}`}>{v.label}</span>}</div>
-          <div className="mem-caption">Ra mắt {vnDate(l.launch_date)}{r ? ` · ngày thứ ${r.days}` : ''} · mã {l.item_codes.join(', ')}</div>
-        </div>
-        {actions}
+    <div className="rp-launch">
+      <div style={{ gridArea: 'name', minWidth: 0 }}>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}><b>{l.name}</b>{v && <span className={`mem-tag ${v.cls}`}>{v.label}</span>}</div>
+        <div className="mem-caption" title={`Mã ${l.item_codes.join(', ')}${l.note ? ` · ${l.note}` : ''}`}>Ra mắt {ddmm(l.launch_date)}{r ? ` · ngày ${r.days}` : ''}</div>
       </div>
       {!r ? (
-        <div className="alert bad" role="alert"><div><div className="t">Chưa tính được hiệu quả</div><div>{errText(error)}</div></div></div>
+        <div style={{ gridArea: 'nums' }} className="mem-caption" role="alert">Chưa tính được · {errText(error)}</div>
       ) : (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-            {stat('Phần/ngày: 7 ngày đầu → gần nhất', `${n1(r.qtyPerDayFirst7)} → ${n1(r.qtyPerDayLast7)}`, `Tổng ${num(r.qtyTotal)} phần · ${short(r.revenueTotal)}`)}
-            {stat('Tỉ lệ kèm đơn (7 ngày gần nhất)', r.attachLast7 == null ? '—' : pct(r.attachLast7), r.attachFirst7 == null ? undefined : `7 ngày đầu ${pct(r.attachFirst7)}`)}
-            {stat('Hạng doanh thu 7 ngày', r.rankLast7 == null ? '—' : `#${r.rankLast7}`, r.shareLast7 == null ? undefined : `${pct(r.shareLast7)} doanh thu bán lẻ`)}
-            {stat('So với mục tiêu', r.vsTarget == null ? '—' : pct(r.vsTarget), l.target_qty_per_day ? `Mục tiêu ${num(l.target_qty_per_day)} phần/ngày` : 'Chưa đặt mục tiêu')}
+          <div className="rp-n3" style={{ gridArea: 'nums' }}>
+            {stat('Phần/ngày', n1(r.qtyPerDayLast7), `7 ngày gần nhất. 7 ngày đầu: ${n1(r.qtyPerDayFirst7)} · tổng ${num(r.qtyTotal)} phần, ${short(r.revenueTotal)}${r.rankLast7 != null ? ` · hạng #${r.rankLast7}` : ''}`)}
+            {stat('Kèm đơn', r.attachLast7 == null ? '—' : pct(r.attachLast7), `Số phần món mới / số đơn bán lẻ cùng ngày (7 ngày gần nhất)${r.attachFirst7 != null ? ` · 7 ngày đầu ${pct(r.attachFirst7)}` : ''}`)}
+            {stat('Mục tiêu', r.vsTarget == null ? '—' : pct(r.vsTarget), l.target_qty_per_day ? `Mục tiêu ${num(l.target_qty_per_day)} phần/ngày` : 'Chưa đặt mục tiêu')}
           </div>
-          {r.series.length > 0 && (
-            <div>
-              <div className="bars" style={{ height: 50, gap: 2 }} role="img" aria-label={`Số phần bán mỗi ngày của ${l.name}`}>
-                {r.series.map((p) => (
-                  <div key={p.date} className="col" title={`${weekday(p.date)} ${ddmm(p.date)}: ${num(p.qty)} phần · ${short(p.revenue)}${p.attach == null ? '' : ` · kèm ${pct(p.attach)} đơn`}`}>
-                    <div className="pair"><div className="b rev" style={{ width: '80%', maxWidth: 14, height: max ? `${(p.qty / max) * 100}%` : 0 }} /></div>
-                  </div>
-                ))}
-              </div>
-              <div className="spread mem-caption"><span>{ddmm(r.series[0].date)}</span><span>Số phần/ngày</span><span>{ddmm(r.series[r.series.length - 1].date)}</span></div>
-            </div>
-          )}
-          {r.reasons.length > 0 && <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, columns: '2 320px', columnGap: 24 }}>{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          <div style={{ gridArea: 'spark' }}>
+            <Sparkline values={r.series.map((p) => p.qty)} title={r.series.length ? `Số phần/ngày ${ddmm(r.series[0].date)}–${ddmm(r.series[r.series.length - 1].date)}` : undefined} />
+          </div>
+          <div style={{ gridArea: 'why', fontSize: 12.5, color: '#4a5d55', minWidth: 0 }} title={r.reasons.join('\n')}>
+            {r.reasons[0] ?? ''}
+            {r.reasons.length > 1 && <button className="rp-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? 'Thu gọn' : `+${r.reasons.length - 1}`}</button>}
+            {open && <ul style={{ margin: '2px 0 0', paddingLeft: 16 }}>{r.reasons.slice(1).map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          </div>
         </>
       )}
+      <div style={{ gridArea: 'act' }}>{actions}</div>
     </div>
   )
 }
