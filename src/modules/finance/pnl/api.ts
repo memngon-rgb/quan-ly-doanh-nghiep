@@ -68,6 +68,20 @@ async function loadFood(from: string, to: string): Promise<{ rows: { branch_id: 
   return { rows, missing: false }
 }
 
+/** Giá vốn NVL theo cửa hàng × ngày (tải riêng vì lâu nhất; trang hiện số trước rồi cập nhật) */
+export async function loadFoodByUnit(period: string, branches: Branch[]): Promise<{ food: Live['food']; missing: boolean }> {
+  const days = monthDays(period)
+  const unitOf = new Map(branches.map((b) => [b.id, unitOfBranch(b.name)]))
+  const res = await loadFood(days[0], days[days.length - 1])
+  const food: Live['food'] = {}
+  for (const f of res.rows) {
+    const u = unitOf.get(f.branch_id)
+    if (!u || u === 'CTY' || f.cost == null) continue
+    ;(food[u] ??= {})[f.sale_date] = (food[u]![f.sale_date] ?? 0) + Number(f.cost)
+  }
+  return { food, missing: res.missing }
+}
+
 /** Tải toàn bộ dữ liệu thực tế của tháng để dựng P&L theo ngày */
 export async function loadLive(period: string, branches: Branch[], withFood = true): Promise<Live> {
   const days = monthDays(period)
