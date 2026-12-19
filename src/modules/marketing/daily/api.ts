@@ -4,12 +4,15 @@ import { isDemo, sb } from '../../../core/supabase'
 import type { ChannelDay, DailyData, HourRow, ItemDay, Launch } from './types'
 
 /** Đọc hết các trang (PostgREST trả tối đa 1000 dòng/lần). */
-async function all<T>(table: string, select: string, from: string, to: string, branchId: string, order: string): Promise<T[]> {
+/** `order` phải là KHOÁ CHÍNH đầy đủ: phân trang theo cột không duy nhất (chỉ sale_date) làm Postgres trả
+ *  thứ tự khác nhau giữa các trang → có dòng lặp, có dòng mất (đã gặp thật: 1141 dòng kênh chỉ còn 1139 dòng khác nhau). */
+async function all<T>(table: string, select: string, from: string, to: string, branchId: string, order: string[]): Promise<T[]> {
   const out: T[] = []
   for (let p = 0; ; p++) {
     let q = sb().from(table).select(select).gte('sale_date', from).lte('sale_date', to)
     if (branchId) q = q.eq('branch_id', branchId)
-    const { data, error } = await q.order(order).range(p * 1000, p * 1000 + 999)
+    for (const c of order) q = q.order(c)
+    const { data, error } = await q.range(p * 1000, p * 1000 + 999)
     if (error) throw error
     out.push(...(data as T[]))
     if ((data?.length ?? 0) < 1000) return out
@@ -24,8 +27,8 @@ export async function loadDailyData(from: string, to: string, branchId: string):
     return { channels: d.channels.filter(f), items: d.items.filter(f), hours: demoHours(d.channels).filter(f) }
   }
   const [channels, items, hours] = await Promise.all([
-    all<ChannelDay>('fin_daily_channels', 'branch_id,sale_date,channel,orders,net,gross', from, to, branchId, 'sale_date'),
-    all<ItemDay>('fin_item_sales', 'branch_id,sale_date,source,item_code,item_name,qty,revenue', from, to, branchId, 'sale_date'),
+    all<ChannelDay>('fin_daily_channels', 'branch_id,sale_date,channel,orders,net,gross', from, to, branchId, ['sale_date', 'branch_id', 'channel']),
+    all<ItemDay>('fin_item_sales', 'branch_id,sale_date,source,item_code,item_name,qty,revenue', from, to, branchId, ['sale_date', 'branch_id', 'source', 'item_code']),
     loadHours(from, to, branchId),
   ])
   return { channels, items, hours }
@@ -40,7 +43,7 @@ export async function loadHours(from: string, to: string, branchId: string): Pro
   for (let p = 0; ; p++) {
     let q = sb().from('fin_hourly_sales').select('branch_id,sale_date,hour,channel,orders,net').gte('sale_date', from).lte('sale_date', to)
     if (branchId) q = q.eq('branch_id', branchId)
-    const { data, error } = await q.order('sale_date').order('hour').order('channel').range(p * 1000, p * 1000 + 999)
+    const { data, error } = await q.order('sale_date').order('branch_id').order('hour').order('channel').range(p * 1000, p * 1000 + 999)
     if (error) {
       const e = error as { code?: string; message?: string }
       if (e.code === 'PGRST205' || e.code === '42P01' || /fin_hourly_sales/.test(e.message ?? '')) return []

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useAuth } from '../../../core/auth'
-import { addDays, iso, num, pct, short } from '../../../core/format'
+import { addDays, iso, num, pct, short, vnDate } from '../../../core/format'
 import { Empty, ErrorBox, Loading, Modal, useAsync, useToast } from '../../../core/ui'
 import { latestSaleDate, listLaunches, loadDailyData } from './api'
 import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
@@ -44,6 +44,13 @@ const fail = <T,>(err: unknown): Safe<T> => ({ v: null, err })
 const dowMon = (s: string) => (new Date(`${s}T00:00:00`).getDay() + 6) % 7 // 0 = thứ Hai
 const monday = (s: string) => addDays(s, -dowMon(s))
 const monthEnd = (s: string) => { const [y, m] = s.split('-').map(Number); return iso(new Date(y, m, 0)) }
+/** Ngày bắt đầu tải: đủ 120 ngày (8 tuần cùng thứ, nền món) và đủ 3 tháng trước tháng đang xem (TB 3 tháng). */
+function loadFrom(date: string): string {
+  const [y, m] = date.split('-').map(Number)
+  const m3 = iso(new Date(y, m - 4, 1))
+  const d120 = addDays(date, -120)
+  return m3 < d120 ? m3 : d120
+}
 /** Lùi/tiến một kỳ: ngày ±1; tuần → Chủ nhật tuần trước/sau; tháng → ngày cuối tháng trước/sau. */
 function stepDate(mode: Mode, date: string, dir: -1 | 1): string {
   if (mode === 'day') return addDays(date, dir)
@@ -94,6 +101,11 @@ function Overview({ r, forecast, onCopy, mode }: { r: PeriodReport; forecast: Re
         </div>
         <button className="mem-btn mem-btn-sm" onClick={onCopy} title="Chép đoạn tóm tắt để gửi Zalo">Chép báo cáo</button>
       </div>
+      {r.missingDays.length > 0 && (
+        <div className="mem-caption" style={{ color: '#9a6b14', marginTop: 4 }}>
+          Thiếu số {r.missingDays.length} ngày: {r.missingDays.slice(0, 6).map(ddmm).join(', ')}{r.missingDays.length > 6 ? '…' : ''}. Tổng kỳ chưa gồm các ngày này; phần so sánh đã quy về cùng số ngày có số.
+        </div>
+      )}
       {r.hasData && (
         <div className="kpi-strip">
           <Kpi label="Doanh thu bán lẻ" {...cmpKpi(r.retail.net, p, short)} />
@@ -208,7 +220,6 @@ function TrendCard({ r, mode }: { r: PeriodReport; mode: Mode }) {
 function shortName(n: string): string { return n.replace(/^.*?\bCN\s+/i, '') || n }
 
 function SegTable({ title, rows, p }: { title: string; rows: PeriodSegment[]; p: Period }) {
-  if (title === 'Kênh bán') return <ChannelTable rows={rows} p={p} />
   return (
     <div className="mem-card stack" style={{ gap: 6 }}>
       <div className="section-title">{title}</div>
@@ -229,30 +240,52 @@ function SegTable({ title, rows, p }: { title: string; rows: PeriodSegment[]; p:
   )
 }
 
-/** Kênh: đo bằng doanh số (giá bán trên app / tại quầy), kèm thực nhận sau khuyến mãi + hoa hồng. */
-function ChannelTable({ rows, p }: { rows: PeriodSegment[]; p: Period }) {
+/** Kênh: đo bằng doanh số (giá bán trên app / tại quầy), kèm đơn, tỉ trọng, so kỳ trước / TB và thực nhận. */
+function ChannelTable({ rows, p, since }: { rows: PeriodSegment[]; p: Period; since: string | null }) {
+  const sum = rows.reduce((a, s) => ({ gross: a.gross + s.net.value, orders: a.orders + s.orders, recv: a.recv + (s.received ?? 0) }), { gross: 0, orders: 0, recv: 0 })
+  // Kỳ so sánh rơi vào trước ngày đầu tiên có số theo kênh → báo rõ thay vì để cột trống không lý do
+  const noCmp = rows.length > 0 && rows.every((s) => s.net.pctPrev == null && s.net.pctAvg == null)
+  const pc = (v: number | null) => <td className="num" style={{ color: toneColor(v), fontWeight: 700 }}>{v == null ? '—' : signedPct(v)}</td>
   return (
     <div className="mem-card stack" style={{ gap: 6 }}>
-      <div className="section-title">Kênh bán <span className="mem-caption" style={{ fontWeight: 500 }}>· theo doanh số (giá bán)</span></div>
+      <div className="section-title">Kênh bán <span className="mem-caption" style={{ fontWeight: 500 }}>· {p.label} · theo doanh số (giá bán)</span></div>
+      {noCmp && since && since > p.prevFrom && <div className="mem-caption">Chưa có số theo kênh của {p.prevLabel} (số theo kênh có từ {vnDate(since)}), nên chưa so sánh được.</div>}
       {!rows.length ? <div className="mem-caption">Không có doanh thu trong kỳ.</div> : (
         <div className="table-wrap"><table className="tbl keep">
           <thead><tr>
             <th>Kênh</th>
             <th className="num" title="Tổng giá bán, trước khuyến mãi và hoa hồng app">Doanh số</th>
-            <th className="num" title={`So với ${p.avgLabel}`}>vs TB</th>
-            <th className="num" title={`Doanh số trừ ${p.avgLabel}`}>Chênh lệch</th>
+            <th className="num">Tỉ trọng</th>
+            <th className="num">Đơn</th>
+            <th className="num">TB/đơn</th>
+            <th className="num" title={`So với ${p.prevLabel}`}>vs {p.mode === 'day' ? 'tuần trước' : p.mode === 'week' ? 'tuần trước' : 'tháng trước'}</th>
+            <th className="num" title={`So với ${p.avgLabel}`}>vs {p.avgLabel}</th>
+            <th className="num" title={`Doanh số trừ ${p.avgLabel} (không có TB thì trừ ${p.prevLabel})`}>Chênh lệch</th>
             <th className="num" title="Tiền thực nhận sau khuyến mãi, hoa hồng app (thuế khấu trừ)">Thực nhận</th>
           </tr></thead>
           <tbody>{rows.map((s) => (
-            <tr key={s.key} title={`${num(s.orders)} đơn · TB/đơn ${s.aov == null ? '—' : short(s.aov)} · tỉ trọng doanh số ${pct(s.share)} · ${p.prevLabel} ${s.net.pctPrev == null ? '—' : signedPct(s.net.pctPrev)}`}>
+            <tr key={s.key} title={`${p.prevLabel}: ${s.net.prev == null ? '—' : short(s.net.prev)} · ${p.avgLabel}: ${s.net.avg == null ? '—' : short(s.net.avg)}`}>
               <td style={{ whiteSpace: 'nowrap' }}><Dot level={s.net.level} /> <b>{s.label}</b></td>
               <td className="num">{short(s.net.value)}</td>
-              <td className="num" style={{ color: toneColor(s.net.pctAvg), fontWeight: 700 }}>{s.net.pctAvg == null ? '—' : signedPct(s.net.pctAvg)}</td>
+              <td className="num">{pct(Math.round(s.share * 1000) / 1000)}</td>
+              <td className="num">{num(s.orders)}</td>
+              <td className="num">{s.aov == null ? '—' : short(s.aov)}</td>
+              {pc(s.net.pctPrev)}
+              {pc(s.net.pctAvg)}
               <td className="num" style={{ color: toneColor(s.contribution), fontWeight: 700 }}>{s.contribution == null ? '—' : signedShort(s.contribution)}</td>
               <td className="num" style={{ whiteSpace: 'nowrap' }}>{s.received == null ? '—' : short(s.received)}
                 {s.feeRate != null && s.feeRate > 0.005 && <span className="mem-caption" title="Khuyến mãi + hoa hồng trên doanh số"> −{Math.round(s.feeRate * 100)}%</span>}</td>
             </tr>
           ))}</tbody>
+          <tfoot><tr>
+            <td><b>Tổng bán lẻ</b></td>
+            <td className="num"><b>{short(sum.gross)}</b></td>
+            <td className="num">100%</td>
+            <td className="num"><b>{num(sum.orders)}</b></td>
+            <td className="num">{sum.orders > 0 ? short(sum.gross / sum.orders) : '—'}</td>
+            <td /><td /><td />
+            <td className="num"><b>{short(sum.recv)}</b>{sum.gross > 0 && sum.recv < sum.gross && <span className="mem-caption"> −{Math.round((1 - sum.recv / sum.gross) * 100)}%</span>}</td>
+          </tr></tfoot>
         </table></div>
       )}
     </div>
@@ -302,13 +335,14 @@ function periodText(r: PeriodReport, ins: ShortInsight[], scope: string): string
   const seg = (rows: PeriodSegment[]) => rows.slice(0, 3).map((s) => `${s.label} ${short(s.net.value)} (${sp(s.net.pctAvg)})`).join(', ')
   const lines = [
     `BÁO CÁO KINH DOANH · ${p.label} · ${scope}`,
+    ...(r.missingDays.length ? [`(Thiếu số ngày ${r.missingDays.map(ddmm).join(', ')})`] : []),
     `Bán lẻ: ${short(c.net.value)} (${sp(c.net.pctAvg)} so ${p.avgLabel}; ${sp(c.net.pctPrev)} so ${p.prevLabel})`,
     `Đơn: ${num(c.orders.value)} (${sp(c.orders.pctAvg)}) · TB/đơn ${short(c.aov.value)} (${sp(c.aov.pctAvg)})${r.b2b.net > 0 ? ` · B2B ${short(r.b2b.net)}` : ''}`,
   ]
-  if (r.channels.length) lines.push(`Kênh: ${seg(r.channels)}`)
+  if (r.channels.length) lines.push(`Kênh: ${r.channels.slice(0, 5).map((s) => `${s.label} ${short(s.net.value)} (${sp(s.net.pctAvg ?? s.net.pctPrev)})`).join(', ')}`)
   if (r.branches.length > 1) lines.push(`Chi nhánh: ${seg(r.branches)}`)
   if (ins.length) lines.push('Tập trung:', ...ins.slice(0, 3).map((x) => `- ${x.title}: ${x.short}`))
-  return lines.slice(0, 9).join('\n')
+  return lines.slice(0, 10).join('\n')
 }
 
 /** Marketing · Báo cáo kinh doanh: ngày / tuần / tháng. */
@@ -326,9 +360,9 @@ export default function DailyReport() {
   useEffect(() => { if (!date && latest.data) setDate(latest.data) }, [latest.data, date])
   const launches = useAsync(() => listLaunches(), [])
   // Tải 1 lần cho mọi chi nhánh được xem, lọc chi nhánh ngay trên máy (đổi lựa chọn không phải tải lại)
-  const d = useAsync(async () => (date ? { key: date, data: await loadDailyData(addDays(date, -120), date, '') } : null), [date])
+  const d = useAsync(async () => (date ? { key: date, data: await loadDailyData(loadFrom(date), date, '') } : null), [date])
   // Bài đăng social: cùng khoảng ngày với doanh thu (thương hiệu, không theo chi nhánh)
-  const posts = useAsync(async () => (date ? listPosts(addDays(date, -120), date) : []), [date])
+  const posts = useAsync(async () => (date ? listPosts(loadFrom(date), date) : []), [date])
   const raw: DailyData | null = d.data && date && d.data.key === date ? d.data.data : null
   // Chi nhánh còn bán: có số trong 30 ngày gần nhất (chi nhánh đã đóng như Nguyễn Trãi tự ẩn)
   const shops = useMemo(() => {
@@ -337,6 +371,13 @@ export default function DailyReport() {
     for (const r of raw.channels) if (r.sale_date >= from) live.add(r.branch_id)
     return branches.filter((b) => live.has(b.id) && !/công ty/i.test(b.name))
   }, [raw, date, branches])
+  // Ngày đầu tiên có số theo kênh trong khoảng đã tải (để báo khi kỳ so sánh chưa có số)
+  const chanSince = useMemo(() => {
+    if (!raw || !raw.channels.length) return null
+    let m = raw.channels[0].sale_date
+    for (const r of raw.channels) if (r.sale_date < m) m = r.sale_date
+    return m
+  }, [raw])
   const selLive = useMemo(() => sel.filter((id) => shops.some((b) => b.id === id)), [sel, shops])
   const ready: DailyData | null = useMemo(() => {
     if (!raw) return null
@@ -426,12 +467,8 @@ export default function DailyReport() {
         {r && <TrendCard key={mode} r={r} mode={mode} />}
         {!per ? <SectionError title="Giờ bán" error={period.err} /> : hours.v ? <HoursSection h={hours.v} period={per} /> : <SectionError title="Giờ bán" error={hours.err} />}
         {per && (social.v ? <SocialSection s={social.v} period={per} /> : <SectionError title="Social ↔ doanh thu" error={social.err} />)}
-        {r && per && (
-          <div className={r.branches.length > 1 ? 'mem-grid-2' : ''} style={{ gap: 12 }}>
-            <SegTable title="Kênh bán" rows={r.channels} p={per} />
-            {r.branches.length > 1 && <SegTable title="Chi nhánh" rows={r.branches} p={per} />}
-          </div>
-        )}
+        {r && per && <ChannelTable rows={r.channels} p={per} since={chanSince} />}
+        {r && per && r.branches.length > 1 && <SegTable title="Chi nhánh" rows={r.branches} p={per} />}
         {products.v && per ? <ProductSection p={products.v} period={per} /> : <SectionError title="Sản phẩm" error={products.err} />}
         <Launches data={ready} date={per?.to ?? date} launches={launches.data} launchesError={launches.error} evals={evals} reload={launches.reload} canEdit={canEdit} />
       </>

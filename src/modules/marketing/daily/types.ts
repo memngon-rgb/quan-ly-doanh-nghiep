@@ -185,6 +185,8 @@ export interface PeriodReport {
   weekdays: WeekdayPoint[]      // 7 điểm T2..CN
   cumulative: CumPoint[]        // 1..số ngày của tháng chứa `to`
   weeks: WeekTotal[]
+  /** Ngày trong kỳ (tuần/tháng) không có doanh thu nào: thường do file iPOS ngày đó lỗi/chưa về; tổng kỳ thiếu các ngày này */
+  missingDays: string[]
 }
 
 /** Ý ngắn cho "Tập trung vào đâu": title ≤ ~60 ký tự, short ≤ ~90 ký tự (một dòng số liệu), detail cho ai bấm xem thêm. */

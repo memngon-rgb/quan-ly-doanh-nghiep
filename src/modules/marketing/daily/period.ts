@@ -126,7 +126,7 @@ function levelPeriod(p: number | null): Level {
 }
 
 /** So sánh kỳ đang xem với kỳ trước và TB các kỳ trước. Kỳ so sánh quy về số ngày có số của kỳ đang xem. */
-function compareTrio(m: DayMap, cover: Set<string>, P: Period, avgW: [string, string][]): Trio & { curHave: number } {
+function compareTrio(m: DayMap, cover: Set<string>, P: Period, avgW: [string, string][]): Trio & { curHave: number; avgN: number } {
   const cur = win(m, cover, P.from, P.to)
   const target = cur.have > 0 ? cur.have : P.days
   const scaled = (w: Win) => (w.have > 0 && w.have >= 0.5 * w.span ? { net: (w.net / w.have) * target, orders: (w.orders / w.have) * target, aov: w.orders > 0 ? w.net / w.orders : null } : null)
@@ -140,6 +140,7 @@ function compareTrio(m: DayMap, cover: Set<string>, P: Period, avgW: [string, st
   const aovVals = avgs.map((a) => a.aov).filter((x): x is number => x != null)
   return {
     curHave: cur.have,
+    avgN: avgs.length,
     net: mk(cur.net, prev?.net ?? null, mean(avgs.map((a) => a.net))),
     orders: mk(cur.orders, prev?.orders ?? null, mean(avgs.map((a) => a.orders))),
     aov: mk(cur.orders > 0 ? cur.net / cur.orders : 0, prev?.aov ?? null, mean(aovVals)),
@@ -197,6 +198,10 @@ export const buildPeriodReport: BuildPeriodReport = (data, mode, date, branchNam
 
   const tot = compareTrio(retailDays, retailCover, P, avgW)
   const hasData = tot.curHave > 0
+  // Nhãn TB nói đúng số kỳ thật có số (vd dữ liệu kênh mới có từ 01/10 → tháng 12 chỉ có TB 2 tháng)
+  if (mode !== 'day' && tot.avgN > 0 && tot.avgN < avgW.length) {
+    P = { ...P, avgLabel: `TB ${tot.avgN} ${mode === 'week' ? 'tuần' : 'tháng'}` }
+  }
   const retail: Trio = { net: tot.net, orders: tot.orders, aov: tot.aov }
   const retailNet = retail.net.value
 
@@ -305,8 +310,11 @@ export const buildPeriodReport: BuildPeriodReport = (data, mode, date, branchNam
   const firstWithData = weeks.findIndex((w) => w.days > 0)
   weeks = firstWithData < 0 ? [] : weeks.slice(firstWithData)
 
+  const missingDays: string[] = []
+  if (mode !== 'day' && hasData) for (let d = P.from; d <= P.to; d = addDays(d, 1)) if (!retailCover.has(d)) missingDays.push(d)
+
   return {
-    period: P, hasData, retail, b2b,
+    period: P, hasData, retail, b2b, missingDays,
     channels: hasData ? channels : [],
     branches: hasData ? branches : [],
     weekdays, cumulative, weeks,
