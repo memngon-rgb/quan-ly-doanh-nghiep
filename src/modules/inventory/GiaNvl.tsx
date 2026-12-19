@@ -74,7 +74,7 @@ export default function GiaNvl() {
   const pl = data?.prev ? `T${Number(data.prev.slice(5, 7))}` : ''
 
   async function exportFile() {
-    await exportXlsx(`gia-${kind}-${month}`, ['Mã', 'Tên', 'ĐVT', 'Giá nhập cuối', 'Ngày nhập', 'Đổi so đợt trước', 'NCC', `Giá vốn ${pl}`, `Giá vốn ${ml}`, 'Đổi giá vốn'],
+    await exportXlsx(`gia-${kind}-${month}`, ['Mã', 'Tên', 'ĐVT', 'Giá nhập cuối', 'Ngày nhập', 'Tăng/giảm so đợt trước', 'NCC', `Giá vốn ${pl}`, `Giá vốn ${ml}`, 'Tăng/giảm giá vốn'],
       rows.map(({ c, ch }) => [c.item_id, c.item_name, c.unit, ch?.last.price ?? '', ch ? vnDate(ch.last.date.slice(0, 10)) : '', ch?.pct ?? '', ch?.last.supplier ?? '', c.prevByWh.KBTT ?? c.prevAvg ?? '', gv(c) ?? '', c.pct ?? '']))
   }
 
@@ -115,8 +115,8 @@ export default function GiaNvl() {
                     {buys && <th style={th} rowSpan={2}>Nhà cung cấp</th>}
                   </tr>
                   <tr>
-                    {buys && <><th style={th}>Đợt cuối</th><th style={th}>Ngày</th><th style={th}>Đổi</th></>}
-                    <th style={th}>{pl}</th><th style={th}>{ml}</th><th style={th}>Đổi</th>
+                    {buys && <><th style={th}>Đợt cuối</th><th style={th}>Ngày</th><th style={th}>Tăng/giảm</th></>}
+                    <th style={th}>{pl}</th><th style={th}>{ml}</th><th style={th}>Tăng/giảm</th>
                   </tr>
                 </thead>
                 <tbody>

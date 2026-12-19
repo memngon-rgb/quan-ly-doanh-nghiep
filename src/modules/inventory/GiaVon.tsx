@@ -206,7 +206,7 @@ export default function GiaVon() {
   const monCount = allRecipes.filter((r) => r.active).length - btpCount
 
   async function exportFile() {
-    await exportXlsx(`gia-von-food-cost-${ym}`, ['Mã', 'Món', 'SL bán', 'Giá bán TB (có VAT)', 'Giá vốn/phần', '% cost (chưa VAT)', '% cost tháng trước', 'Đổi (điểm %)', 'Doanh thu có VAT', 'Cost NVL'],
+    await exportXlsx(`gia-von-food-cost-${ym}`, ['Mã', 'Món', 'SL bán', 'Giá bán TB (có VAT)', 'Giá vốn/phần', '% cost (chưa VAT)', '% cost tháng trước', 'Tăng/giảm (điểm %)', 'Doanh thu có VAT', 'Cost NVL'],
       [...rows.map((r) => [r.code, r.name, r.qty, Math.round(r.price), Math.round(r.unit), r.pc ?? '', r.pp ?? '', r.chg ?? '', r.revenue, Math.round(r.cost)]),
         ...extras.map((r) => [r.code, r.name + ' (chọn thêm, giá 0đ)', r.qty, 0, Math.round(r.cost / r.qty), '', '', '', 0, Math.round(r.cost)])])
   }
@@ -304,7 +304,7 @@ export default function GiaVon() {
             <table className="tbl keep">
               <thead><tr>
                 <th style={th}>Món</th><th style={th}>SL bán</th><th style={th}>Giá bán TB</th><th style={th}>Giá vốn/phần</th>
-                <th style={th}>% cost tháng trước</th><th style={th}>% cost {ml}</th><th style={th}>Đổi</th><th style={th}>Doanh thu</th>
+                <th style={th}>% cost tháng trước</th><th style={th}>% cost {ml}</th><th style={th}>Tăng/giảm</th><th style={th}>Doanh thu</th>
               </tr></thead>
               <tbody>
                 {rows.map((r) => {
