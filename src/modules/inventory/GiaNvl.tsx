@@ -37,6 +37,7 @@ export default function GiaNvl() {
   const [view, setView] = useState<'ngay' | 'von'>('ngay')
   const [ymSel, setYm] = useState<string | null>(null)
   const [onlyBought, setOnlyBought] = useState(false)
+  const [showOld, setShowOld] = useState(false)
   const [openSubs, setOpenSubs] = useState<Set<string>>(new Set())
   const toggleSub = (sg: string) => setOpenSubs((o) => { const n = new Set(o); if (n.has(sg)) n.delete(sg); else n.add(sg); return n })
 
@@ -48,7 +49,11 @@ export default function GiaNvl() {
   const lookup = useMemo(() => makeCostLookup(data?.costs ?? [], month), [data, month])
   // mỗi mặt hàng mua vào (không phải món, không phải BTP) xếp vào một nhóm theo loại hàng Inventory;
   // hàng có phiếu nhập nhưng chưa có giá vốn (công cụ, hoá phẩm…) vẫn hiện để xem giá nhập
-  const items = useMemo(() => {
+  // hàng không nhập trong 6 tháng gần nhất thì ẩn (bán thành phẩm tự chế biến nên không xét)
+  const cutoff = useMemo(() => new Date(Date.now() - 183 * DAY).toISOString(), [])
+  const lastBuy = useMemo(() => { const m = new Map<string, string>(); for (const l of data?.lines ?? []) if ((m.get(l.item_id) ?? '') < l.gr_date) m.set(l.item_id, l.gr_date); return m }, [data])
+  const stale = (id: string) => (lastBuy.get(id) ?? '') < cutoff
+  const allItems = useMemo(() => {
     const out: (CostLine & { group: ItemGroup | 'btp'; cls: string | null })[] = []
     const seen = new Set<string>()
     for (const c of cost) {
@@ -63,6 +68,8 @@ export default function GiaNvl() {
     }
     return out
   }, [cost, changes, data])
+  const hidden = useMemo(() => allItems.filter((i) => i.group !== 'btp' && stale(i.item_id)), [allItems, lastBuy, cutoff])
+  const items = useMemo(() => (showOld ? allItems : allItems.filter((i) => i.group === 'btp' || !stale(i.item_id))), [allItems, showOld, lastBuy, cutoff])
   const counts = useMemo(() => { const m = new Map<string, number>(); for (const i of items) m.set(i.group, (m.get(i.group) ?? 0) + 1); return m }, [items])
   const buys = true
   const match = (s: string) => !q || s.toLowerCase().includes(q.trim().toLowerCase())
@@ -221,6 +228,11 @@ export default function GiaNvl() {
             {(
               <label className="row" style={{ gap: 6, fontSize: 13 }}>
                 <input type="checkbox" checked={onlyUp} onChange={(e) => setOnlyUp(e.target.checked)} /> Chỉ hàng tăng giá ≥ {pct(ALERT_PCT)} {byDay ? 'trong tháng' : '(60 ngày)'}
+              </label>
+            )}
+            {kind !== 'btp' && hidden.length > 0 && (
+              <label className="row" style={{ gap: 6, fontSize: 13 }} title="Mặc định ẩn hàng không có phiếu nhập nào trong 6 tháng gần nhất">
+                <input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Hiện cả hàng không nhập 6 tháng ({hidden.filter((i) => i.group === kind).length})
               </label>
             )}
             {subgroupOf(kind, '') != null && !expandAll && (() => {

@@ -21,7 +21,7 @@ export async function selectAll<T>(table: string, cols: string, filter: (q: any)
 /** Lần đồng bộ gần nhất và tháng giá vốn mới nhất có trên workspace */
 export async function lastSync(): Promise<{ run: SyncRun | null; month: string }> {
   if (isDemo) return { run: null, month: '' }
-  const { data: runs, error } = await sb().from('inv_sync_runs').select('ran_at,cost_run_at').order('ran_at', { ascending: false }).limit(1)
+  const { data: runs, error } = await sb().from('inv_sync_runs').select('ran_at,cost_run_at').neq('note', 'fabi_sold').order('ran_at', { ascending: false }).limit(1)
   // chưa chạy migration 0042 → coi như chưa có dữ liệu, trang hiện lời nhắc thay cho lỗi
   if (error && /schema cache|does not exist/i.test(error.message)) return { run: null, month: '' }
   if (error) throw error
@@ -42,6 +42,20 @@ export const loadCosts = (months: string[]) =>
 
 export const loadPurchases = (fromIso: string) =>
   selectAll<PurchaseLine>('inv_purchase_lines', 'line_key,gr_id,gr_date,warehouse_id,supplier_name,item_id,item_name,item_class,main_unit,main_qty,main_price,amount', (q) => q.gte('gr_date', fromIso))
+
+/** Mã món có bán trong 6 tháng gần nhất: danh sách quét từ báo cáo B04 Fabi (lưu ở inv_sync_runs, note 'fabi_sold')
+ *  cộng mã món trong dữ liệu bán hàng D05 trên workspace từ ngày đó. Trả null khi chưa quét lần nào. */
+export async function loadSoldCodes(): Promise<{ codes: Set<string>; from: string; to: string } | null> {
+  const { data } = await sb().from('inv_sync_runs').select('ran_at,counts').eq('note', 'fabi_sold').order('ran_at', { ascending: false }).limit(1)
+  const run = data?.[0] as { ran_at: string; counts: { from: string; to: string; codes: string[] } } | undefined
+  if (!run) return null
+  const codes = new Set(run.counts.codes)
+  const since = new Date(Date.now() - 183 * DAY).toISOString().slice(0, 10)
+  // bán sau lần quét: lấy thêm từ D05 (chỉ đọc mã món, theo trang)
+  const rows = await selectAll<{ item_code: string }>('fin_item_sales', 'item_code', (q) => q.gt('sale_date', run.counts.to > since ? run.counts.to : since))
+  for (const r of rows) codes.add(r.item_code)
+  return { codes, from: run.counts.from, to: run.counts.to }
+}
 
 export const loadRecipes = () => selectAll<Recipe>('inv_recipes', '*')
 

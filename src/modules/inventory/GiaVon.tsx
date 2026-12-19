@@ -9,7 +9,7 @@ import { isDemo, sb } from '../../core/supabase'
 import { Empty, ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
 import { listSales } from '../finance/api'
 import { FOOD_COST_GOOD, FOOD_COST_HIGH, foodCostTone } from './FoodCost'
-import { loadCosts, loadRecipes } from './invData'
+import { loadCosts, loadRecipes, loadSoldCodes } from './invData'
 import { WAREHOUSES, recipeFor, warehouseOfBranch, type Recipe } from './invLogic'
 import { RecipeTable, calcRecipe, makeCostLookup } from './RecipeView'
 
@@ -93,11 +93,12 @@ async function fallbackItems(from: string, to: string): Promise<ItemDay[]> {
 
 async function load(ym: string) {
   const cur = monthRange(ym), prev = monthRange(shiftMonth(ym, -1))
-  const [items, sales, recipes, costs] = await Promise.all([
+  const [items, sales, recipes, costs, sold] = await Promise.all([
     fetchItems(prev.from, cur.to),
     listSales('', prev.from, cur.to),
     loadRecipes().catch(() => [] as Recipe[]),
     loadCosts([cur.from, prev.from]).catch(() => []),
+    loadSoldCodes().catch(() => null),
   ])
   // tỉ lệ VAT theo chi nhánh × tháng (từ A02), để đưa doanh thu về chưa VAT
   const vat = new Map<string, { rev: number; vat: number }>()
@@ -107,7 +108,7 @@ async function load(ym: string) {
     a.rev += Number(s.revenue); a.vat += Number(s.vat ?? 0)
     vat.set(k, a)
   }
-  return { items, vat, recipes, costs, cur: cur.from, prev: prev.from }
+  return { items, vat, recipes, costs, sold, cur: cur.from, prev: prev.from }
 }
 
 interface Agg { code: string; name: string; qty: number; revenue: number; revEx: number; cost: number; noCost: boolean; d01: boolean }
@@ -133,6 +134,7 @@ export default function GiaVon() {
   const [sort, setSort] = useState<'rev' | 'pct' | 'chg'>('rev')
   const [open, setOpen] = useState<string | null>(null)
   const [view, setView] = useState<'fc' | 'mon' | 'btp'>('fc')
+  const [showOld, setShowOld] = useState(false)
   const d = useAsync(() => load(ym), [ym])
 
   const data = d.data
@@ -192,18 +194,23 @@ export default function GiaVon() {
   const detail = (code: string) => recipeFor(allRecipes, code, src || 'TẠI CHỖ', wh)
 
   // danh sách công thức (món bán / bán thành phẩm) để xem riêng
+  // món không bán trong 6 tháng gần nhất (theo Fabi) thì ẩn khỏi danh sách công thức món
+  const sold = data?.sold ?? null
+  const unsold = (r: Recipe) => !!sold && !sold.codes.has(r.item_id)
   const isBtp = (r: Recipe) => /^BTP/i.test(r.item_id) || allRecipes.some((x) => x.active && x.lines.some((l) => l.id === r.item_id))
   const recipeRows = useMemo(() => {
     if (view === 'fc') return []
     return allRecipes
       .filter((r) => r.active && (view === 'btp') === isBtp(r) && (!r.warehouses.length || r.warehouses.includes(wh) || view === 'btp'))
+      .filter((r) => view === 'btp' || showOld || !unsold(r))
       .filter((r) => match((r.item_name ?? '') + ' ' + r.item_id + ' ' + (r.code ?? '')))
       .map((r) => ({ r, total: calcRecipe(r, allRecipes, cost, wh).total }))
       .sort((x, y) => (x.r.item_name ?? '').localeCompare(y.r.item_name ?? '', 'vi') || (x.r.channel ?? '').localeCompare(y.r.channel ?? ''))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, data, wh, q, cost])
+  }, [view, data, wh, q, cost, showOld])
   const btpCount = useMemo(() => allRecipes.filter((r) => r.active && isBtp(r)).length, [data])
-  const monCount = allRecipes.filter((r) => r.active).length - btpCount
+  const unsoldCount = useMemo(() => new Set(allRecipes.filter((r) => r.active && !isBtp(r) && unsold(r)).map((r) => r.item_id)).size, [data])
+  const monCount = allRecipes.filter((r) => r.active && !isBtp(r) && !unsold(r)).length
 
   async function exportFile() {
     await exportXlsx(`gia-von-food-cost-${ym}`, ['Mã', 'Món', 'SL bán', 'Giá bán TB (có VAT)', 'Giá vốn/phần', '% cost (chưa VAT)', '% cost tháng trước', 'Tăng/giảm (điểm %)', 'Doanh thu có VAT', 'Cost NVL'],
@@ -229,6 +236,11 @@ export default function GiaVon() {
         <div className="mem-card stack">
           <div className="row">
             <input className="input" style={{ width: 220 }} placeholder={view === 'mon' ? 'Tìm món' : 'Tìm bán thành phẩm'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm" />
+            {view === 'mon' && sold && unsoldCount > 0 && (
+              <label className="row" style={{ gap: 6, fontSize: 13 }} title={`Theo báo cáo bán hàng Fabi từ ${sold.from.split('-').reverse().join('/')}`}>
+                <input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Hiện cả món không bán 6 tháng ({unsoldCount})
+              </label>
+            )}
             <span className="mem-caption">Công thức lấy từ iPOS Inventory · giá vốn NVL tháng {ml} tại kho {view === 'btp' ? 'Bếp TT nếu có' : bName?.replace(/^.*CN /, '') ?? 'Cửu Long'} · bấm một dòng để xem định lượng</span>
           </div>
           {!allRecipes.length ? <Empty title="Chưa có công thức" hint="Chạy skill cập nhật Inventory để đưa công thức lên workspace." /> : recipeRows.length === 0 ? <Empty title="Không có công thức nào khớp" /> : (
