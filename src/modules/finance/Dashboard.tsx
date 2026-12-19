@@ -104,7 +104,7 @@ export default function Dashboard() {
               Cost NVL chưa VAT <b>{money(f.cost)}</b> / Doanh thu chưa VAT <b>{money(f.revenueEx)}</b>
               {fc.data.vatEstimated && <> (VAT tạm tính 8%)</>}<br />
               Nếu so với doanh thu có VAT: {pct(f.pGross)}<br />
-              <Link to="/kho/food-cost">Xem theo nguồn, cửa hàng, món →</Link>
+              <Link to="/kho/gia-von">Xem từng món →</Link>
             </div>
           </div>
         )

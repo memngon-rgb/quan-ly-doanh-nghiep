@@ -43,7 +43,7 @@ const qty = (v: number | null | undefined) => (!v ? '—' : Math.abs(v) >= 100 ?
  * Tồn kho theo Inventory: tồn đầu tháng (= tồn cuối tháng trước sau kiểm kê) và nhập trong tháng, từng kho.
  * Đọc từ bảng inv_cost_monthly do skill cập nhật Inventory đẩy lên. Món bán (theo công thức) không có tồn nên không hiện.
  */
-export default function Stock() {
+export default function Stock({ embedded = false }: { embedded?: boolean } = {}) {
   const d = useAsync(load, [])
   const [wh, setWh] = useState('KBTT')
   const [q, setQ] = useState('')
@@ -65,11 +65,12 @@ export default function Stock() {
 
   return (
     <div className="stack">
-      <PageHead
+      {!embedded && <PageHead
         title="Tồn kho"
         sub="Theo iPOS Inventory: tồn đầu tháng (tồn cuối tháng trước sau kiểm kê) và hàng nhập trong tháng, từng kho. Cập nhật mỗi lần chạy skill cập nhật Inventory."
         right={<button className="mem-btn" onClick={() => void exportFile()} disabled={!rows.length}><IconDownload /> Xuất Excel</button>}
-      />
+      />}
+      {embedded && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="mem-btn" onClick={() => void exportFile()} disabled={!rows.length}><IconDownload /> Xuất Excel tồn kho</button></div>}
       {d.loading ? <Loading /> : d.error ? <ErrorBox error={d.error} retry={d.reload} /> : !month ? (
         <Empty title="Chưa có dữ liệu Inventory" hint="Chạy skill cập nhật Inventory trên máy Mac." />
       ) : (

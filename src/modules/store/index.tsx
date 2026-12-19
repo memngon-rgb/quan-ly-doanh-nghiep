@@ -31,6 +31,6 @@ export const storeModule: AppModule = {
     { path: '/store/cash', element: <StoreSection key="cash" section="cash" />, perm: CASH },
     { path: '/store/reviews', element: <StoreSection key="reviews" section="reviews" />, perm: REVIEWS },
     { path: '/store/utilities', element: <StoreSection key="utilities" section="utilities" />, perm: UTILITIES },
-    { path: '/store/stock', element: <Navigate to="/kho/kiem-hang" replace />, perm: 'store.overview' },
+    { path: '/store/stock', element: <Navigate to="/kho/tong-quan" replace />, perm: 'store.overview' },
   ],
 }
