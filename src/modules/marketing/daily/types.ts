@@ -20,7 +20,8 @@ export interface Launch {
   note: string; is_active: boolean
 }
 
-export interface DailyData { channels: ChannelDay[]; items: ItemDay[] }
+/** hours: dữ liệu theo giờ (có thể rỗng nếu chưa có) */
+export interface DailyData { channels: ChannelDay[]; items: ItemDay[]; hours?: HourRow[] }
 
 /* ---------------------------------------------------------------- report.ts */
 export type Level = 'alarm' | 'watch' | 'ok' | 'good' | 'unknown'
@@ -129,3 +130,92 @@ export interface Insight { level: Level; title: string; detail: string }
 export type BuildInsights = (r: DailyReport, p: ProductReport, launches: LaunchResult[]) => Insight[]
 /** insights.ts export: summaryText(...) → đoạn văn bản thuần để chép gửi Zalo */
 export type SummaryText = (r: DailyReport, p: ProductReport, insights: Insight[]) => string
+
+/* ================================================================
+ * KỲ BÁO CÁO NGÀY / TUẦN / THÁNG (period.ts) và GIỜ BÁN (hours.ts)
+ * ================================================================ */
+export type Mode = 'day' | 'week' | 'month'
+
+/**
+ * Kỳ đang xem và kỳ so sánh.
+ *  day  : from = to = D; prev = D-7 (cùng thứ tuần trước); avg = TB 4 ngày cùng thứ trước đó
+ *  week : from = thứ Hai của tuần chứa D, to = D (tuần đang chạy chỉ tính đến D); prev = cùng các thứ tuần trước; avg = TB 4 tuần trước (cùng số ngày)
+ *  month: from = ngày 1, to = D; prev = cùng khoảng ngày tháng trước (cắt theo số ngày của tháng trước); avg = TB 3 tháng trước (cùng khoảng ngày)
+ */
+export interface Period {
+  mode: Mode; from: string; to: string; days: number
+  label: string        // vd "Thứ 6 18/12", "Tuần 14/12–18/12", "Tháng 12/2026 (1–18)"
+  prevFrom: string; prevTo: string; prevLabel: string  // vd "thứ 6 tuần trước", "tuần trước", "cùng kỳ tháng 11"
+  avgLabel: string     // vd "TB 4 thứ 6", "TB 4 tuần", "TB 3 tháng"
+}
+
+export interface PeriodCompare {
+  value: number
+  prev: number | null; pctPrev: number | null
+  avg: number | null; pctAvg: number | null
+  level: Level         // theo pctAvg (ngày: như report.ts; tuần/tháng: báo động ≤ −15%, chú ý ≤ −7%, tốt ≥ +7%)
+}
+
+export interface PeriodSegment {
+  key: string; label: string
+  net: PeriodCompare
+  orders: number; aov: number | null
+  share: number                 // tỉ trọng doanh thu bán lẻ trong kỳ
+  contribution: number | null   // net.value − net.avg (VND): kéo tổng lên/xuống bao nhiêu
+}
+
+/** Biểu đồ so sánh theo thứ trong tuần: tuần chứa `to` so với tuần trước và TB 4 tuần trước. */
+export interface WeekdayPoint { dow: number; label: string; date: string; cur: number | null; prev: number | null; avg: number | null }
+/** Lũy kế doanh thu bán lẻ theo ngày trong tháng: tháng của `to` so với tháng trước. */
+export interface CumPoint { day: number; cur: number | null; prev: number | null }
+/** Tổng bán lẻ từng tuần (thứ Hai → Chủ nhật), 12 tuần gần nhất đến tuần chứa `to`. */
+export interface WeekTotal { weekStart: string; label: string; retail: number; days: number; perDay: number }
+
+export interface PeriodReport {
+  period: Period
+  hasData: boolean
+  retail: { net: PeriodCompare; orders: PeriodCompare; aov: PeriodCompare }
+  b2b: { net: number; orders: number }
+  channels: PeriodSegment[]     // gộp nhóm bằng channelGroup, không gồm B2B, sắp theo net giảm dần
+  branches: PeriodSegment[]     // chỉ chi nhánh còn hoạt động
+  weekdays: WeekdayPoint[]      // 7 điểm T2..CN
+  cumulative: CumPoint[]        // 1..số ngày của tháng chứa `to`
+  weeks: WeekTotal[]
+}
+
+/** Ý ngắn cho "Tập trung vào đâu": title ≤ ~60 ký tự, short ≤ ~90 ký tự (một dòng số liệu), detail cho ai bấm xem thêm. */
+export interface ShortInsight { level: Level; title: string; short: string; detail: string }
+
+/** period.ts export */
+export type MakePeriod = (mode: Mode, date: string) => Period
+export type BuildPeriodReport = (data: DailyData, mode: Mode, date: string, branchNames: Map<string, string>) => PeriodReport
+/** Sản phẩm theo kỳ. Ở kỳ tuần/tháng: qty7/revenue7 = tổng trong kỳ, baseQty7/baseRevenue7 = kỳ trước (prevFrom..prevTo), pct7/rel7 tính theo đó.
+ *  Kỳ ngày: giữ cách của buildProductReport (7 ngày đến D so TB 4 tuần). */
+export type BuildPeriodProducts = (data: DailyData, period: Period) => ProductReport
+/** Tối đa 4 ý, quan trọng nhất trước. */
+export type BuildShortInsights = (r: PeriodReport, p: ProductReport, launches: LaunchResult[], hours: HourReport | null) => ShortInsight[]
+
+/* ---------------------------------------------------------------- hours.ts */
+/** Doanh thu theo giờ (bảng fin_hourly_sales, từ cột giờ của hoá đơn trong file D5). hour = 0..23 theo giờ VN. */
+export interface HourRow { branch_id: string; sale_date: string; hour: number; channel: string; orders: number; net: number }
+
+export interface HourPoint {
+  hour: number
+  cur: number          // TB doanh thu bán lẻ mỗi ngày ở giờ này trong kỳ
+  prev: number | null  // TB mỗi ngày ở giờ này trong kỳ so sánh (prevFrom..prevTo)
+  curOrders: number    // TB số đơn mỗi ngày
+  share: number        // tỉ trọng doanh thu của giờ này trong kỳ
+}
+export interface HeatCell { dow: number; hour: number; avg: number }  // dow 1=T2..7=CN; TB doanh thu bán lẻ của ô trong 28 ngày đến `to`
+export interface HourReport {
+  hasData: boolean
+  days: number                         // số ngày có dữ liệu giờ trong kỳ
+  firstHour: number; lastHour: number  // khoảng giờ có bán (để vẽ gọn)
+  points: HourPoint[]                  // firstHour..lastHour
+  peaks: { hour: number; share: number }[]   // 3 giờ cao điểm nhất
+  heat: HeatCell[]; heatMax: number
+  /** Thay đổi lớn nhất theo khung giờ so với kỳ trước (khung = sáng 6–10, trưa 10–14, chiều 14–17, tối 17–22) */
+  slots: { key: string; label: string; cur: number; prev: number | null; pct: number | null }[]
+}
+/** hours.ts export */
+export type BuildHourReport = (hours: HourRow[], period: Period) => HourReport
