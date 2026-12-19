@@ -104,6 +104,7 @@ window.__ivt = (() => {
         warehouse_id: x.warehouse_id, item_id: x.item_id, item_name: x.item_name, unit: x.unit_name,
         opening_qty: x.opening_qty, opening_value: x.opening_value, receipt_qty: x.total_receipt_qty, receipt_value: x.total_receipt_amount,
         avg_price: x.avg_price, source: (x.detail && x.detail.source) || null, computed_at: at,
+        item_class: x.item_class_name || x.item_class_id || x.item_type_name || null,
       }
     })
     await post(`cost_${y}_${pad(m)}.json`, { month: `${y}-${pad(m)}-01`, computed_at: last || null, rows })

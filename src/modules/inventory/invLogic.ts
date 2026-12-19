@@ -12,6 +12,7 @@ export interface PurchaseLine {
   supplier_name: string | null
   item_id: string
   item_name: string | null
+  item_class?: string | null
   main_unit: string | null
   main_qty: number | null
   main_price: number | null
@@ -85,13 +86,16 @@ export interface PriceChange {
   first: Batch
   pct: number | null // so với đợt trước
   batches: number
+  cls: string | null // loại hàng Inventory
 }
 
 /** Gộp dòng cùng phiếu thành một đợt (giá bình quân theo lượng), rồi so đợt cuối với đợt trước */
-export function priceChanges(lines: PurchaseLine[]): PriceChange[] {
+export function priceChanges(lines: PurchaseLine[], all = false): PriceChange[] {
+  const cls = new Map<string, string>()
+  for (const l of lines) if (l.item_class) cls.set(l.item_id, l.item_class)
   const byItem = new Map<string, Map<string, { date: string; amt: number; qty: number; supplier: string; warehouse: string; name: string; unit: string }>>()
   for (const l of lines) {
-    if (!TRACKED.test(l.item_id) || !l.main_qty || l.main_price == null) continue
+    if ((!all && !TRACKED.test(l.item_id)) || !l.main_qty || l.main_price == null) continue
     const m = byItem.get(l.item_id) ?? new Map()
     const b = m.get(l.gr_id) ?? { date: l.gr_date, amt: 0, qty: 0, supplier: l.supplier_name ?? '', warehouse: l.warehouse_id ?? '', name: l.item_name ?? '', unit: l.main_unit ?? '' }
     b.amt += Number(l.main_price) * Number(l.main_qty)
@@ -109,7 +113,7 @@ export function priceChanges(lines: PurchaseLine[]): PriceChange[] {
     const last = bs[bs.length - 1]
     const prev = bs.length > 1 ? bs[bs.length - 2] : null
     out.push({
-      item_id, item_name: last.name, unit: last.unit, last, prev, first: bs[0], batches: bs.length,
+      item_id, item_name: last.name, unit: last.unit, last, prev, first: bs[0], batches: bs.length, cls: cls.get(item_id) ?? null,
       pct: prev && prev.price ? last.price / prev.price - 1 : null,
     })
   }
@@ -266,4 +270,44 @@ export function recipeFor(recipes: Recipe[], itemId: string, channel: string | n
   if (!rs.length) return null
   const ch = (channel ?? '').toUpperCase()
   return rs.find((r) => ch && (r.channel ?? '').toUpperCase() === ch) ?? rs.find((r) => !r.channel) ?? rs[0]
+}
+
+// ---------- Nhóm hàng theo loại hàng (item_class) trên Inventory
+export type ItemGroup = 'nvl' | 'vtth' | 'hpvs' | 'ccdc' | 'ts' | 'khac'
+export const ITEM_GROUPS: { id: ItemGroup; name: string }[] = [
+  { id: 'nvl', name: 'Nguyên vật liệu' },
+  { id: 'vtth', name: 'Vật tư tiêu hao' },
+  { id: 'hpvs', name: 'Hoá phẩm vệ sinh' },
+  { id: 'ccdc', name: 'Công cụ dụng cụ' },
+  { id: 'ts', name: 'Tài sản' },
+  { id: 'khac', name: 'Khác, chưa rõ loại' },
+]
+/** Loại hàng Inventory → nhóm; không có loại hàng thì đoán theo đầu mã hàng */
+export function itemGroup(cls: string | null | undefined, itemId = ''): ItemGroup {
+  const c = (cls ?? '').toUpperCase().trim() || itemId.toUpperCase()
+  if (/^(NVL|GIAVI|BTP|NGUYÊN VẬT LIỆU|BST)/.test(c)) return 'nvl'
+  if (/^VTTH/.test(c)) return 'vtth'
+  if (/^HPVS/.test(c)) return 'hpvs'
+  if (/^CCDC/.test(c)) return 'ccdc'
+  if (/^(TSCD|NOITHAT)/.test(c)) return 'ts'
+  return 'khac'
+}
+/** Nhóm nhỏ trong nguyên vật liệu, để biết NVL dùng ở đâu */
+export function nvlSubgroup(cls: string | null | undefined): string {
+  const c = (cls ?? '').toUpperCase()
+  if (c.startsWith('GIAVI')) return 'Gia vị'
+  if (c === 'NVLBT_BM' || c === 'BTPBT_BM') return 'Bếp TT · mặn'
+  if (c === 'NVLBT_BN') return 'Bếp TT · ngọt'
+  if (c === 'NVLST_BAR') return 'Quầy nước'
+  if (c === 'NVLST_BEP') return 'Bếp cửa hàng'
+  if (/TIỆC/.test(c)) return 'Tiệc'
+  return ''
+}
+/** Nhóm cho tồn kho: bán thành phẩm tách riêng, còn lại theo loại hàng */
+export const STOCK_GROUPS: { id: ItemGroup | 'btp'; name: string }[] = [
+  ITEM_GROUPS[0], { id: 'btp', name: 'Bán thành phẩm' }, ...ITEM_GROUPS.slice(1),
+]
+export function stockGroup(itemId: string, classes: Map<string, string>): ItemGroup | 'btp' {
+  if (/^BTP/i.test(itemId)) return 'btp'
+  return itemGroup(classes.get(itemId), itemId)
 }

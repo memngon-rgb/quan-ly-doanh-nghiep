@@ -41,9 +41,21 @@ export const loadCosts = (months: string[]) =>
     : Promise.resolve([])
 
 export const loadPurchases = (fromIso: string) =>
-  selectAll<PurchaseLine>('inv_purchase_lines', 'line_key,gr_id,gr_date,warehouse_id,supplier_name,item_id,item_name,main_unit,main_qty,main_price,amount', (q) => q.gte('gr_date', fromIso))
+  selectAll<PurchaseLine>('inv_purchase_lines', 'line_key,gr_id,gr_date,warehouse_id,supplier_name,item_id,item_name,item_class,main_unit,main_qty,main_price,amount', (q) => q.gte('gr_date', fromIso))
 
 export const loadRecipes = () => selectAll<Recipe>('inv_recipes', '*')
 
 export const dt = (s: string | null | undefined) => (s ? new Date(s).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
 export const DAY = 86400e3
+
+/** Loại hàng Inventory của từng mặt hàng: từ phiếu nhập (mọi thời gian), bổ sung bằng cột item_class của giá vốn nếu đã chạy 0048 */
+export async function loadItemClasses(): Promise<Map<string, string>> {
+  const m = new Map<string, string>()
+  const lines = await selectAll<{ item_id: string; item_class: string | null }>('inv_purchase_lines', 'item_id,item_class', (q) => q.not('item_class', 'is', null))
+  for (const l of lines) if (l.item_class) m.set(l.item_id, l.item_class)
+  try {
+    const cs = await selectAll<{ item_id: string; item_class: string | null }>('inv_cost_monthly', 'item_id,item_class', (q) => q.not('item_class', 'is', null))
+    for (const c of cs) if (c.item_class && !m.has(c.item_id)) m.set(c.item_id, c.item_class)
+  } catch { /* chưa có cột item_class */ }
+  return m
+}

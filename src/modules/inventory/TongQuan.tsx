@@ -3,18 +3,18 @@ import { Link } from 'react-router-dom'
 import { money, monthRange, num, pct, thisMonth, vnDate } from '../../core/format'
 import { Empty, ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
 import { FOOD_COST_HIGH, foodCostTone, loadMonthFoodPct } from './FoodCost'
-import { DAY, dt, lastSync, loadCosts, loadPurchases, loadRecipes, prevMonthOf } from './invData'
-import { ALERT_PCT, WAREHOUSES, costTable, dishImpacts, impactOf, priceChanges } from './invLogic'
+import { DAY, dt, lastSync, loadCosts, loadItemClasses, loadPurchases, loadRecipes, prevMonthOf } from './invData'
+import { ALERT_PCT, WAREHOUSES, STOCK_GROUPS, costTable, dishImpacts, impactOf, itemGroup, priceChanges, stockGroup } from './invLogic'
 import Stock from './Stock'
 
 async function load() {
   const { run, month } = await lastSync()
   const months = month ? [month, prevMonthOf(month)] : []
   if (!run) return null
-  const [costs, lines, recipes] = await Promise.all([
-    loadCosts(months), loadPurchases(new Date(Date.now() - 120 * DAY).toISOString()), loadRecipes(),
+  const [costs, lines, recipes, classes] = await Promise.all([
+    loadCosts(months), loadPurchases(new Date(Date.now() - 120 * DAY).toISOString()), loadRecipes(), loadItemClasses(),
   ])
-  return { run, month, prev: months[1] ?? null, costs, lines, recipes }
+  return { run, month, prev: months[1] ?? null, costs, lines, recipes, classes }
 }
 
 const th = { textAlign: 'center' as const }
@@ -36,7 +36,7 @@ export default function TongQuan() {
   const ups = useMemo(() => {
     if (!data) return []
     return priceChanges(data.lines)
-      .filter((c) => c.pct != null && c.pct >= ALERT_PCT && c.prev && Date.now() - +new Date(c.last.date) < 7 * DAY)
+      .filter((c) => itemGroup(c.cls, c.item_id) === 'nvl' && c.pct != null && c.pct >= ALERT_PCT && c.prev && Date.now() - +new Date(c.last.date) < 7 * DAY)
       .sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0))
       .map((c) => {
         const dishes = dishImpacts(impactOf(c.item_id, c.unit, c.last.price - c.prev!.price, active), active).filter((i) => i.delta != null)
@@ -55,10 +55,17 @@ export default function TongQuan() {
     return [...m.entries()].map(([k, v]) => ({ k, amt: v.amt, n: v.grs.size })).sort((a, b) => b.amt - a.amt)
   }, [monthLines])
   const purchaseTotal = bySupplier.reduce((s, x) => s + x.amt, 0)
+  // tồn đầu tháng từng kho, chia theo nhóm hàng (loại hàng Inventory)
   const byWh = useMemo(() => WAREHOUSES.map((w) => {
     const rs = (data?.costs ?? []).filter((c) => c.month === data?.month && c.warehouse_id === w.id)
-    return { ...w, open: rs.reduce((s, r) => s + Number(r.opening_value ?? 0), 0), rec: rs.reduce((s, r) => s + Number(r.receipt_value ?? 0), 0) }
+    const g: Record<string, number> = {}
+    for (const r of rs) {
+      const k = stockGroup(r.item_id, data!.classes)
+      g[k] = (g[k] ?? 0) + Number(r.opening_value ?? 0)
+    }
+    return { ...w, g, open: rs.reduce((s, r) => s + Number(r.opening_value ?? 0), 0), rec: rs.reduce((s, r) => s + Number(r.receipt_value ?? 0), 0) }
   }).filter((w) => w.open || w.rec), [data])
+  const groupCols = STOCK_GROUPS.filter((gr) => byWh.some((w) => w.g[gr.id]))
   const stockTotal = byWh.reduce((s, w) => s + w.open, 0)
   const dishUp = useMemo(() => (data ? costTable(data.costs, data.month, data.prev) : [])
     .filter((c) => c.kind === 'mon' && c.pct != null && c.pct >= 0.03)
@@ -164,15 +171,38 @@ export default function TongQuan() {
             {!showStock ? (
               <div className="table-wrap">
                 <table className="tbl keep">
-                  <thead><tr><th style={th}>Kho</th><th style={th}>Giá trị tồn đầu</th><th style={th}>Nhập trong tháng</th></tr></thead>
+                  <thead><tr>
+                    <th style={th}>Nhóm hàng</th>
+                    {byWh.map((w) => <th key={w.id} style={th}>{w.name}</th>)}
+                    <th style={th}>Tổng</th><th style={th}>Tỉ trọng</th>
+                  </tr></thead>
                   <tbody>
-                    {byWh.map((w) => <tr key={w.id}><td>{w.name}</td><td className="num">{num(w.open)}</td><td className="num">{num(w.rec)}</td></tr>)}
-                    <tr className="total"><td><b>Tổng</b></td><td className="num"><b>{num(stockTotal)}</b></td><td className="num"><b>{num(byWh.reduce((s, w) => s + w.rec, 0))}</b></td></tr>
+                    {groupCols.map((gr) => {
+                      const sum = byWh.reduce((s, w) => s + (w.g[gr.id] ?? 0), 0)
+                      return (
+                        <tr key={gr.id}>
+                          <td style={{ whiteSpace: 'nowrap' }}>{gr.name}</td>
+                          {byWh.map((w) => <td key={w.id} className="num">{w.g[gr.id] ? num(w.g[gr.id]) : '—'}</td>)}
+                          <td className="num"><b>{num(sum)}</b></td>
+                          <td className="num">{stockTotal ? pct(sum / stockTotal) : '—'}</td>
+                        </tr>
+                      )
+                    })}
+                    <tr className="total">
+                      <td><b>Tổng tồn đầu tháng</b></td>
+                      {byWh.map((w) => <td key={w.id} className="num"><b>{num(w.open)}</b></td>)}
+                      <td className="num"><b>{num(stockTotal)}</b></td><td />
+                    </tr>
+                    <tr>
+                      <td className="mem-caption" style={{ whiteSpace: 'nowrap' }}>Nhập kho trong tháng (gồm chuyển kho, sản xuất)</td>
+                      {byWh.map((w) => <td key={w.id} className="num mem-caption">{num(w.rec)}</td>)}
+                      <td className="num mem-caption">{num(byWh.reduce((s, w) => s + w.rec, 0))}</td><td />
+                    </tr>
                   </tbody>
                 </table>
               </div>
             ) : <Stock embedded />}
-            <div className="mem-caption">Tồn đầu tháng là tồn cuối tháng trước sau kiểm kê trên Inventory. Kiểm kê trên workspace chưa làm.</div>
+            <div className="mem-caption">Tồn đầu tháng là tồn cuối tháng trước sau kiểm kê trên Inventory. Nhóm theo loại hàng trên Inventory; hàng chưa có loại (chưa từng có phiếu nhập) đoán theo mã hàng, còn lại xếp vào "Khác, chưa rõ loại".</div>
           </div>
         </>
       )}
