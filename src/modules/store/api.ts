@@ -24,7 +24,12 @@ export interface Meter {
 }
 /** Bản cũ của một dòng chỉ số trước mỗi lần sửa. Bảng store_meter_history. */
 export interface MeterHistory { id: number; reading_id: string; changed_at: string; changed_by_name: string; reason: string; before: Meter }
-export interface UtilityMonth { branch_id: string; month: string; kwh: number | null; m3: number | null; electric_cost: number | null; water_cost: number | null; note: string }
+export interface UtilityMonth {
+  branch_id: string; month: string; kwh: number | null; m3: number | null; electric_cost: number | null; water_cost: number | null; note: string
+  /** Nhập theo đơn giá (0044): đơn giá chưa VAT, % VAT, phí thoát nước gồm VAT. Trống = nhập theo hóa đơn. */
+  electric_price?: number | null; electric_vat?: number | null; water_price?: number | null; water_vat?: number | null; water_fee?: number | null
+}
+const PRICE_COLS = ['electric_price', 'electric_vat', 'water_price', 'water_vat', 'water_fee'] as const
 
 const branchEq = <T extends { eq: (c: string, v: string) => T }>(q: T, b: string): T => (b ? q.eq('branch_id', b) : q)
 
@@ -133,14 +138,23 @@ export async function listUtilityMonths(branchId: string): Promise<UtilityMonth[
   const base = sb().from('store_utility_monthly').select('*')
   const { data, error } = branchId ? await base.eq('branch_id', branchId) : await base
   if (error) throw error
-  return (data as UtilityMonth[]).map((u) => ({ ...u, kwh: u.kwh === null ? null : Number(u.kwh), m3: u.m3 === null ? null : Number(u.m3) }))
+  const n = (v: number | null | undefined) => (v == null ? null : Number(v))
+  return (data as UtilityMonth[]).map((u) => ({
+    ...u, kwh: n(u.kwh), m3: n(u.m3),
+    electric_price: n(u.electric_price), electric_vat: n(u.electric_vat), water_price: n(u.water_price), water_vat: n(u.water_vat), water_fee: n(u.water_fee),
+  }))
 }
 export async function saveUtilityMonth(u: UtilityMonth): Promise<void> {
   if (isDemo) {
     const rows = loadTable<UtilityMonth>('store_utility_monthly', () => []).filter((x) => !(x.branch_id === u.branch_id && x.month === u.month))
     return saveTable('store_utility_monthly', [...rows, u])
   }
-  const { error } = await sb().from('store_utility_monthly').upsert(u, { onConflict: 'branch_id,month' })
+  // Nhập theo hóa đơn: không gửi các cột đơn giá (Supabase chưa chạy 0044 vẫn lưu được)
+  const byPrice = PRICE_COLS.some((k) => u[k] != null)
+  const body: Record<string, unknown> = { ...u }
+  if (!byPrice) for (const k of PRICE_COLS) delete body[k]
+  const { error } = await sb().from('store_utility_monthly').upsert(byPrice ? { ...body, ...Object.fromEntries(PRICE_COLS.map((k) => [k, u[k] ?? null])) } : body, { onConflict: 'branch_id,month' })
+  if (error && error.code === 'PGRST204') throw new Error('Supabase chưa chạy 0044_utility_price.sql nên chưa lưu được đơn giá.')
   if (error) throw error
 }
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
+import { BranchSelect, pickBranchOrAll } from '../../core/BranchSelect'
 import { DateRangePicker, useDateRange } from '../../core/DateRange'
 import { exportXlsx } from '../../core/excel'
 import { money, num, pct, vnDate } from '../../core/format'
@@ -10,14 +11,16 @@ import ImportPanel from './Import'
 
 /** Doanh thu theo ngày (lấy từ báo cáo iPOS A02 và B03). Nhập file doanh thu nằm ngay tại đây. */
 export default function Revenue() {
-  const { branches, can } = useAuth()
+  const { branches, branchId, can } = useAuth()
+  const isShop = (b: { name: string }) => b.name.trim().toUpperCase() !== 'CÔNG TY'
   const toast = useToast()
   const [range, setRange] = useDateRange()
   const [importing, setImporting] = useState(false)
   const [tab, setTab] = useState<'store' | 'channel'>('store')
   const [showDays, setShowDays] = useState(true)
-  const [dayBranch, setDayBranch] = useState('')
-  const [chanBranch, setChanBranch] = useState('')
+  // lọc theo ô chọn chi nhánh chung ở đầu trang
+  const dayBranch = pickBranchOrAll(branches.filter(isShop), branchId)
+  const chanBranch = dayBranch
   const sales = useAsync(() => listSales('', range.from, range.to), [range.from, range.to])
   const chans = useAsync(() => listChannels('', range.from, range.to), [range.from, range.to])
   const branchName = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches])
@@ -88,7 +91,7 @@ export default function Revenue() {
   return (
     <div className="stack">
       <PageHead
-        controls={<DateRangePicker value={range} onChange={setRange} />}
+        controls={<><DateRangePicker value={range} onChange={setRange} /><BranchSelect only={isShop} all /></>}
         eyebrow="Tài chính"
         title="Báo cáo doanh thu"
         sub="Doanh thu bán hàng theo ngày từ POS. Tải báo cáo iPOS A02 (theo cửa hàng) và B03 (theo nguồn đơn)."
@@ -145,10 +148,6 @@ export default function Revenue() {
         ) : (
           <>
             <div className="row">
-              <select className="input" style={{ width: 'auto' }} value={chanBranch} onChange={(e) => setChanBranch(e.target.value)} aria-label="Lọc theo cửa hàng">
-                <option value="">Tất cả cửa hàng</option>
-                {branches.filter((b) => b.name.trim().toUpperCase() !== 'CÔNG TY').map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
               <span className="mem-caption">Từ báo cáo B03, cùng khoảng ngày đã chọn</span>
             </div>
             {byChannel.length === 0 ? <Empty title="Chưa có doanh thu theo nguồn đơn" hint="Nhập báo cáo iPOS B03 (theo nguồn đơn) cho khoảng ngày này." /> : (
@@ -176,10 +175,6 @@ export default function Revenue() {
         <div className="spread">
           <div className="section-title" style={{ margin: 0 }}>Chi tiết từng ngày</div>
           <div className="row">
-            <select className="input" style={{ width: 'auto', minHeight: 38 }} value={dayBranch} onChange={(e) => setDayBranch(e.target.value)} aria-label="Lọc chi tiết theo cửa hàng">
-              <option value="">Tất cả cửa hàng</option>
-              {branches.filter((b) => b.name.trim().toUpperCase() !== 'CÔNG TY').map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
             <button className="mem-btn mem-btn-sm" onClick={() => setShowDays(!showDays)}>{showDays ? 'Ẩn' : 'Hiện'}</button>
           </div>
         </div>

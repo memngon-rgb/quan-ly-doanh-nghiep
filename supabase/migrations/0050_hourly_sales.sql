@@ -1,6 +1,6 @@
 -- =====================================================================
--- 0046_hourly_sales.sql  |  DOANH THU THEO GIỜ (từ giờ trên hoá đơn trong file iPOS D5)
--- Chỉ THÊM. Chạy lại nhiều lần vẫn an toàn. Chạy sau 0045.
+-- 0050_hourly_sales.sql  |  DOANH THU THEO GIỜ (từ giờ trên hoá đơn trong file iPOS D5)
+-- Chỉ THÊM. Chạy lại nhiều lần vẫn an toàn. Chạy sau 0049.
 -- Apps Script MEM_WEB_SYNC.gs ghi bảng này cùng lúc với fin_daily_channels (xoá rồi ghi lại theo chi nhánh + ngày).
 -- Một dòng = một chi nhánh, một ngày, một giờ (0..23 giờ VN), một kênh (cột "Nguồn" giữ nguyên tên như fin_daily_channels).
 --   net    = cộng "Tổng tiền" (doanh thu thuần) của các dòng trong giờ đó
