@@ -11,7 +11,7 @@ import { ROLE_LABEL, type AppModule } from './types'
 import { startMobileTables } from './mobileTables'
 
 /** Thứ tự các nhóm trong thanh bên ('' = mục đứng riêng ở trên cùng). Nhóm lạ tự xếp ngay trước Quản trị. */
-const GROUP_ORDER = ['', 'Dòng tiền', 'Chi phí & công nợ', 'Phân tích', 'Báo cáo cửa hàng', 'Kho', 'Marketing', 'Quản trị']
+const GROUP_ORDER = ['', 'Dòng tiền', 'Chi phí & công nợ', 'Kho & hàng hoá', 'Phân tích', 'Báo cáo cửa hàng', 'Marketing', 'Nhân sự', 'Quản trị']
 const NAV_OPEN_KEY = 'mem.nav.open'
 
 export function Layout({ modules }: { modules: AppModule[] }) {

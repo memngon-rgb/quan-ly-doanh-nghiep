@@ -8,6 +8,7 @@ import { advancesModule } from './advances'
 import { debtsModule } from './debts'
 import { hrModule } from './hr'
 import { marketingModule } from './marketing'
+import { inventoryModule } from './inventory'
 
 /**
  * DANH SÁCH MÔ-ĐUN. Muốn thêm hạng mục mới (Kho, Nhân sự, Đi chợ...):
@@ -16,4 +17,4 @@ import { marketingModule } from './marketing'
  *   3. Thêm file migration SQL mới trong supabase/migrations/ (bảng tiền tố riêng + quyền riêng)
  * Không phải sửa code của các mô-đun đã có.
  */
-export const modules: AppModule[] = [financeModule, debtsModule, payablesModule, receivablesModule, advancesModule, storeModule, marketingModule, hrModule, adminModule]
+export const modules: AppModule[] = [financeModule, debtsModule, payablesModule, receivablesModule, advancesModule, inventoryModule, storeModule, marketingModule, hrModule, adminModule]

@@ -213,16 +213,43 @@ export async function saveHandover(h: HandoverDraft): Promise<void> {
   if (error) throw error
 }
 
-/** Xoá phiếu chưa bàn giao (status 'counted'); phiếu đã bàn giao thì không xoá được. */
-export async function deleteHandover(id: string): Promise<void> {
+/** Xoá phiếu kèm lý do. Chủ xoá được mọi phiếu; người khác chỉ xoá phiếu chưa bàn giao. Lịch sử giữ lại bản đã xoá. */
+export async function deleteHandover(id: string, reason: string): Promise<void> {
   if (isDemo) {
     const rows = loadTable<CashHandover>('store_cash_handovers', () => [])
-    saveTable('store_cash_handovers', rows.filter((x) => !(x.id === id && x.status === 'counted')))
+    const h = rows.find((x) => x.id === id)
+    if (!h) return
+    saveTable('store_cash_handovers', rows.filter((x) => x.id !== id))
+    saveTable('store_cash_history', [...loadTable<CashHistory>('store_cash_history', () => []), {
+      id: Date.now(), handover_id: id, branch_id: h.branch_id, slip_no: h.slip_no, action: 'delete' as const,
+      changed_at: new Date().toISOString(), changed_by_name: 'Người dùng xem thử', reason, before: h, after: null,
+    }])
     return
   }
-  const { data, error } = await sb().from('store_cash_handovers').delete().eq('id', id).eq('status', 'counted').select('id')
+  const { error } = await sb().rpc('delete_cash_handover', { p_id: id, p_reason: reason })
+  if (error && (error.code === 'PGRST202' || error.code === '42883')) throw new Error('Supabase chưa chạy 0043_cash_history.sql nên chưa xoá được phiếu.')
   if (error) throw error
-  if (!data?.length) throw new Error('Không xoá được: phiếu đã bàn giao, hoặc Supabase chưa chạy 0041_cash_delete.sql.')
+}
+
+/** Lịch sử điều chỉnh phiếu nộp tiền (bảng store_cash_history, ghi tự động từ 0043). */
+export type CashAction = 'create' | 'edit' | 'hand' | 'receive' | 'delete'
+export interface CashHistory {
+  id: number; handover_id: string; branch_id: string; slip_no: string; action: CashAction
+  changed_at: string; changed_by_name: string; reason: string
+  before: Partial<CashHandover> | null; after: Partial<CashHandover> | null
+}
+/** true khi Supabase chưa có bảng lịch sử (chưa chạy 0043). */
+export let cashHistoryMissing = false
+export async function listCashHistory(branchId: string, from: string, to: string): Promise<CashHistory[]> {
+  if (isDemo) return loadTable<CashHistory>('store_cash_history', () => []).filter((h) => h.branch_id === branchId && h.changed_at.slice(0, 10) >= from && h.changed_at.slice(0, 10) <= to).reverse()
+  // từ 00:00 ngày đầu đến hết ngày cuối, giờ Việt Nam
+  const { data, error } = await sb().from('store_cash_history').select('id,handover_id,branch_id,slip_no,action,changed_at,changed_by_name,reason,before,after')
+    .eq('branch_id', branchId).gte('changed_at', `${from}T00:00:00+07:00`).lte('changed_at', `${to}T23:59:59.999+07:00`)
+    .order('changed_at', { ascending: false }).order('id', { ascending: false })
+  if (error && (error.code === 'PGRST205' || error.code === '42P01')) { cashHistoryMissing = true; return [] }
+  if (error) throw error
+  cashHistoryMissing = false
+  return data as CashHistory[]
 }
 
 /** Quản lý vận hành xác nhận đã nhận tiền và ghi tiền đi đâu (nộp ngân hàng / tạm ứng bếp tổng). */

@@ -1,0 +1,236 @@
+/**
+ * Luật thuần cho dữ liệu đồng bộ từ iPOS Inventory (bảng inv_*). Không gọi mạng.
+ * Nguyên tắc: cost món = giá vốn Inventory (avg_price) — không tự tính lại để hai nơi luôn khớp.
+ * Phần "dự báo" chỉ là ước tính từ giá nhập mới, luôn ghi rõ là dự báo.
+ */
+
+export interface PurchaseLine {
+  line_key: string
+  gr_id: string
+  gr_date: string
+  warehouse_id: string | null
+  supplier_name: string | null
+  item_id: string
+  item_name: string | null
+  main_unit: string | null
+  main_qty: number | null
+  main_price: number | null
+  amount: number | null
+}
+
+export interface CostRow {
+  month: string
+  warehouse_id: string
+  item_id: string
+  item_name: string | null
+  unit: string | null
+  avg_price: number | null
+  source: string | null
+  computed_at: string | null
+}
+
+export interface RecipeLine { id: string; name: string; unit: string; qty: number }
+export interface Recipe {
+  recipe_id: string
+  code: string | null
+  item_id: string
+  item_name: string | null
+  unit: string | null
+  channel: string | null
+  from_date: string | null
+  warehouses: string[]
+  active: boolean
+  lines: RecipeLine[]
+  ivt_created_at: string | null
+  ivt_updated_at: string | null
+}
+
+/** Kho Inventory → tên ngắn hiển thị */
+export const WAREHOUSES: { id: string; name: string }[] = [
+  { id: 'KBTT', name: 'Bếp TT' },
+  { id: 'X55DRP288PVX', name: 'Cửu Long' },
+  { id: 'Z16KG3GLLQ9X', name: 'Thảo Điền' },
+  { id: 'X3KQ24248J2X', name: 'Nguyễn Trãi' },
+]
+
+/** Mã hàng mua cần theo dõi giá (NVL, gia vị, vật tư tiêu hao, bao bì) */
+export const TRACKED = /^(NVL|GIAVI|VTTH|BTP|VTH)/
+export const ALERT_PCT = 0.05
+
+// ---------- Quy đổi đơn vị đơn giản (g/kg, ml/lít); khác loại thì không quy đổi
+function unitBase(u: string | null | undefined): { base: string; f: number } | null {
+  const s = (u ?? '').trim().toLowerCase()
+  if (!s) return null
+  if (['g', 'gr', 'gram', 'gam'].includes(s)) return { base: 'g', f: 1 }
+  if (['kg', 'kí', 'ký', 'kilogram'].includes(s)) return { base: 'g', f: 1000 }
+  if (['ml', 'mililit', 'mililít'].includes(s)) return { base: 'ml', f: 1 }
+  if (['l', 'lít', 'lit', 'lit.', 'liter'].includes(s)) return { base: 'ml', f: 1000 }
+  return { base: s, f: 1 }
+}
+/** Hệ số đổi 1 `from` ra `to`; null nếu không đổi được */
+export function convFactor(from: string | null | undefined, to: string | null | undefined): number | null {
+  const a = unitBase(from), b = unitBase(to)
+  if (!a || !b || a.base !== b.base) return null
+  return a.f / b.f
+}
+
+// ---------- Giá nhập theo đợt
+export interface Batch { gr_id: string; date: string; price: number; qty: number; supplier: string; warehouse: string }
+export interface PriceChange {
+  item_id: string
+  item_name: string
+  unit: string
+  last: Batch
+  prev: Batch | null
+  first: Batch
+  pct: number | null // so với đợt trước
+  batches: number
+}
+
+/** Gộp dòng cùng phiếu thành một đợt (giá bình quân theo lượng), rồi so đợt cuối với đợt trước */
+export function priceChanges(lines: PurchaseLine[]): PriceChange[] {
+  const byItem = new Map<string, Map<string, { date: string; amt: number; qty: number; supplier: string; warehouse: string; name: string; unit: string }>>()
+  for (const l of lines) {
+    if (!TRACKED.test(l.item_id) || !l.main_qty || l.main_price == null) continue
+    const m = byItem.get(l.item_id) ?? new Map()
+    const b = m.get(l.gr_id) ?? { date: l.gr_date, amt: 0, qty: 0, supplier: l.supplier_name ?? '', warehouse: l.warehouse_id ?? '', name: l.item_name ?? '', unit: l.main_unit ?? '' }
+    b.amt += Number(l.main_price) * Number(l.main_qty)
+    b.qty += Number(l.main_qty)
+    m.set(l.gr_id, b)
+    byItem.set(l.item_id, m)
+  }
+  const out: PriceChange[] = []
+  for (const [item_id, m] of byItem) {
+    const bs = [...m.entries()]
+      .map(([gr_id, b]) => ({ gr_id, date: b.date, price: b.qty ? b.amt / b.qty : 0, qty: b.qty, supplier: b.supplier, warehouse: b.warehouse, name: b.name, unit: b.unit }))
+      .filter((b) => b.price > 0)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.gr_id.localeCompare(b.gr_id))
+    if (!bs.length) continue
+    const last = bs[bs.length - 1]
+    const prev = bs.length > 1 ? bs[bs.length - 2] : null
+    out.push({
+      item_id, item_name: last.name, unit: last.unit, last, prev, first: bs[0], batches: bs.length,
+      pct: prev && prev.price ? last.price / prev.price - 1 : null,
+    })
+  }
+  return out
+}
+
+// ---------- Món bị ảnh hưởng và dự báo chênh cost/phần
+export interface Impact {
+  recipe: Recipe
+  delta: number | null // chênh cost / 1 ĐVT của món (dự báo); null = không quy đổi được đơn vị
+  via: string[] // đi qua bán thành phẩm nào
+}
+
+/**
+ * Lan truyền mức đổi giá của một NVL (đ / ĐVT chính) lên mọi công thức dùng nó, trực tiếp hoặc qua bán thành phẩm.
+ * Công thức định lượng cho 1 ĐVT của món (BTP tính theo ĐVT của BTP rồi quy đổi khi món dùng).
+ */
+export function impactOf(itemId: string, unit: string, dPrice: number, recipes: Recipe[]): Impact[] {
+  const active = recipes.filter((r) => r.active)
+  const usedBy = new Map<string, Recipe[]>()
+  for (const r of active) for (const l of r.lines) {
+    const a = usedBy.get(l.id) ?? []
+    a.push(r)
+    usedBy.set(l.id, a)
+  }
+  // delta theo item (đ / ĐVT của item); item = NVL gốc hoặc BTP
+  const res = new Map<string, Impact>()
+  const queue: { id: string; unit: string; d: number | null; via: string[] }[] = [{ id: itemId, unit, d: dPrice, via: [] }]
+  const seen = new Set<string>()
+  while (queue.length) {
+    const cur = queue.shift()!
+    for (const r of usedBy.get(cur.id) ?? []) {
+      const line = r.lines.find((l) => l.id === cur.id)!
+      const f = convFactor(line.unit, cur.unit)
+      const d = cur.d == null || f == null ? null : Number(line.qty) * f * cur.d
+      const prevImp = res.get(r.recipe_id)
+      const merged = prevImp ? (prevImp.delta == null || d == null ? null : prevImp.delta + d) : d
+      res.set(r.recipe_id, { recipe: r, delta: merged, via: cur.via })
+      const key = r.item_id + '|' + cur.id
+      if (!seen.has(key) && usedBy.has(r.item_id)) {
+        seen.add(key)
+        // BTP: cost của 1 ĐVT BTP đổi d → các công thức dùng BTP này đổi theo
+        queue.push({ id: r.item_id, unit: r.unit ?? '', d, via: [...cur.via, r.item_name ?? r.item_id] })
+      }
+    }
+  }
+  return [...res.values()]
+}
+
+/** Chỉ giữ món bán (không phải bán thành phẩm dùng trong công thức khác) */
+export function dishImpacts(imps: Impact[], recipes: Recipe[]): Impact[] {
+  const usedAsComponent = new Set<string>()
+  for (const r of recipes) if (r.active) for (const l of r.lines) usedAsComponent.add(l.id)
+  return imps.filter((i) => !usedAsComponent.has(i.recipe.item_id) && !/^BTP/.test(i.recipe.item_id))
+}
+
+// ---------- Cost món theo kho (giá vốn Inventory)
+export interface CostLine {
+  item_id: string
+  item_name: string
+  unit: string
+  kind: 'mon' | 'btp' | 'nvl'
+  byWh: Record<string, number | null>
+  prevByWh: Record<string, number | null>
+  avg: number | null
+  prevAvg: number | null
+  pct: number | null
+}
+
+const mean = (xs: (number | null)[]) => {
+  const v = xs.filter((x): x is number => x != null && x > 0)
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
+}
+
+export function costTable(rows: CostRow[], month: string, prevMonth: string | null): CostLine[] {
+  const m = new Map<string, CostLine>()
+  for (const r of rows) {
+    if (r.month !== month && r.month !== prevMonth) continue
+    const cur = m.get(r.item_id) ?? {
+      item_id: r.item_id, item_name: r.item_name ?? r.item_id, unit: r.unit ?? '',
+      kind: /^BTP/.test(r.item_id) ? 'btp' : r.source === 'RECIPE' ? 'mon' : 'nvl',
+      byWh: {}, prevByWh: {}, avg: null, prevAvg: null, pct: null,
+    } as CostLine
+    const v = r.avg_price == null ? null : Number(r.avg_price)
+    if (r.month === month) {
+      cur.byWh[r.warehouse_id] = v
+      if (r.source === 'RECIPE' && cur.kind === 'nvl') cur.kind = 'mon'
+      if (r.item_name) cur.item_name = r.item_name
+    } else cur.prevByWh[r.warehouse_id] = v
+    m.set(r.item_id, cur)
+  }
+  const out: CostLine[] = []
+  for (const c of m.values()) {
+    if (!Object.keys(c.byWh).length) continue
+    c.avg = mean(Object.values(c.byWh))
+    // so cùng kho với tháng trước để không lệch vì kho có/không có
+    const pairs = Object.keys(c.byWh).filter((w) => (c.byWh[w] ?? 0) > 0 && (c.prevByWh[w] ?? 0) > 0)
+    c.prevAvg = mean(Object.values(c.prevByWh))
+    if (pairs.length) {
+      const now = mean(pairs.map((w) => c.byWh[w]))!
+      const before = mean(pairs.map((w) => c.prevByWh[w]))!
+      c.pct = before ? now / before - 1 : null
+    }
+    out.push(c)
+  }
+  return out
+}
+
+// ---------- Tóm tắt cho skill (chữ, không gồm số liệu thật trong mã)
+export function summaryText(changes: PriceChange[], recipes: Recipe[], sinceIso: string): string[] {
+  const out: string[] = []
+  const ups = changes
+    .filter((c) => c.pct != null && c.pct >= ALERT_PCT && c.last.date >= sinceIso)
+    .sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0))
+  for (const c of ups) {
+    const dishes = dishImpacts(impactOf(c.item_id, c.unit, c.last.price - (c.prev?.price ?? c.last.price), recipes), recipes)
+    const top = dishes.filter((d) => d.delta != null).sort((a, b) => (b.delta ?? 0) - (a.delta ?? 0)).slice(0, 3)
+    out.push(
+      `${c.item_name} +${Math.round((c.pct ?? 0) * 1000) / 10}% (${Math.round(c.prev!.price * 100) / 100} → ${Math.round(c.last.price * 100) / 100}đ/${c.unit}), ` +
+        `${dishes.length} món dùng` + (top.length ? `; dự báo cost/phần: ${top.map((d) => `${d.recipe.item_name}${d.recipe.channel ? ' ' + d.recipe.channel : ''} +${Math.round(d.delta!)}đ`).join(', ')}` : ''),
+    )
+  }
+  return out
+}
