@@ -74,8 +74,8 @@ export default function GiaNvl() {
   const pl = data?.prev ? `T${Number(data.prev.slice(5, 7))}` : ''
 
   async function exportFile() {
-    await exportXlsx(`gia-${kind}-${month}`, ['Mã', 'Tên', 'ĐVT', 'Giá nhập cuối', 'Ngày nhập', 'Đổi so đợt trước', 'NCC', `Giá vốn ${ml}`, `Giá vốn ${pl}`, 'Đổi giá vốn'],
-      rows.map(({ c, ch }) => [c.item_id, c.item_name, c.unit, ch?.last.price ?? '', ch ? vnDate(ch.last.date.slice(0, 10)) : '', ch?.pct ?? '', ch?.last.supplier ?? '', gv(c) ?? '', c.prevByWh.KBTT ?? c.prevAvg ?? '', c.pct ?? '']))
+    await exportXlsx(`gia-${kind}-${month}`, ['Mã', 'Tên', 'ĐVT', 'Giá nhập cuối', 'Ngày nhập', 'Đổi so đợt trước', 'NCC', `Giá vốn ${pl}`, `Giá vốn ${ml}`, 'Đổi giá vốn'],
+      rows.map(({ c, ch }) => [c.item_id, c.item_name, c.unit, ch?.last.price ?? '', ch ? vnDate(ch.last.date.slice(0, 10)) : '', ch?.pct ?? '', ch?.last.supplier ?? '', c.prevByWh.KBTT ?? c.prevAvg ?? '', gv(c) ?? '', c.pct ?? '']))
   }
 
   return (
@@ -116,7 +116,7 @@ export default function GiaNvl() {
                   </tr>
                   <tr>
                     {buys && <><th style={th}>Đợt cuối</th><th style={th}>Ngày</th><th style={th}>Đổi</th></>}
-                    <th style={th}>{ml}</th><th style={th}>{pl}</th><th style={th}>Đổi</th>
+                    <th style={th}>{pl}</th><th style={th}>{ml}</th><th style={th}>Đổi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -135,8 +135,8 @@ export default function GiaNvl() {
                           <td className="num">{ch ? vnDate(ch.last.date.slice(0, 10)) : '—'}</td>
                           {pctCell(ch?.pct ?? null)}
                         </>}
-                        <td className="num">{price(gv(c))}</td>
                         <td className="num">{price(c.prevByWh.KBTT ?? c.prevAvg)}</td>
+                        <td className="num"><b>{price(gv(c))}</b></td>
                         {pctCell(c.pct)}
                         {buys && <td title={ch?.last.supplier} style={{ whiteSpace: 'nowrap', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}>{ch?.last.supplier || '—'}</td>}
                       </tr>,

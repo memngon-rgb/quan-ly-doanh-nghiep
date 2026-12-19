@@ -269,14 +269,14 @@ export default function GiaVon() {
         <div className="mem-card stack">
           <div className="mem-grid-4">
             <div>
-              <div className="mem-caption">Food cost % tháng {ml}</div>
-              <div className="mem-kpi" style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</div>
+              <div className="mem-caption">Food cost % tháng trước</div>
+              <div className="mem-kpi">{tp.p != null ? pct(tp.p) : '—'}</div>
               <div className="mem-caption">Tốt ≤ {pct(FOOD_COST_GOOD)} · cao &gt; {pct(FOOD_COST_HIGH)}</div>
             </div>
             <div>
-              <div className="mem-caption">Tháng trước</div>
-              <div className="mem-kpi">{tp.p != null ? pct(tp.p) : '—'}</div>
-              <div className="mem-caption">{t.p != null && tp.p != null ? `${t.p >= tp.p ? 'Tăng' : 'Giảm'} ${(Math.round(Math.abs(t.p - tp.p) * 1000) / 10).toLocaleString('vi-VN')} điểm %` : ''}</div>
+              <div className="mem-caption">Food cost % tháng {ml}</div>
+              <div className="mem-kpi" style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</div>
+              <div className="mem-caption">{t.p != null && tp.p != null ? `${t.p >= tp.p ? 'Tăng' : 'Giảm'} ${(Math.round(Math.abs(t.p - tp.p) * 1000) / 10).toLocaleString('vi-VN')} điểm % so tháng trước` : ''}</div>
             </div>
             <div><div className="mem-caption">Cost NVL / doanh thu chưa VAT</div><div className="mem-kpi">{money(t.cost)}</div><div className="mem-caption">trên {money(t.revEx)}</div></div>
             <div>
@@ -304,7 +304,7 @@ export default function GiaVon() {
             <table className="tbl keep">
               <thead><tr>
                 <th style={th}>Món</th><th style={th}>SL bán</th><th style={th}>Giá bán TB</th><th style={th}>Giá vốn/phần</th>
-                <th style={th}>% cost</th><th style={th}>Tháng trước</th><th style={th}>Đổi</th><th style={th}>Doanh thu</th>
+                <th style={th}>% cost tháng trước</th><th style={th}>% cost {ml}</th><th style={th}>Đổi</th><th style={th}>Doanh thu</th>
               </tr></thead>
               <tbody>
                 {rows.map((r) => {
@@ -316,8 +316,8 @@ export default function GiaVon() {
                       <td className="num">{num(r.qty)}</td>
                       <td className="num">{num(r.price)}</td>
                       <td className="num">{r.unit ? num(r.unit) : '—'}</td>
-                      <td className="num"><b style={{ color: r.pc != null ? foodCostTone(r.pc) : undefined }}>{r.pc != null ? pct(r.pc) : '—'}</b></td>
                       <td className="num">{r.pp != null ? pct(r.pp) : '—'}</td>
+                      <td className="num"><b style={{ color: r.pc != null ? foodCostTone(r.pc) : undefined }}>{r.pc != null ? pct(r.pc) : '—'}</b></td>
                       {ptsCell(r.chg)}
                       <td className="num">{num(r.revenue)}</td>
                     </tr>,
@@ -337,8 +337,8 @@ export default function GiaVon() {
                 })}
                 <tr className="total">
                   <td><b>Tổng</b></td><td /><td /><td />
-                  <td className="num"><b style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</b></td>
                   <td className="num">{tp.p != null ? pct(tp.p) : '—'}</td>
+                  <td className="num"><b style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</b></td>
                   {ptsCell(t.p != null && tp.p != null ? t.p - tp.p : null)}
                   <td className="num"><b>{num(t.revenue)}</b></td>
                 </tr>
