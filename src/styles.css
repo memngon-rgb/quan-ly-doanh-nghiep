@@ -422,6 +422,10 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .ut-sum > div { text-align:right; }
 .ut-sum span { display:block; font-size:11px; color:var(--mem-muted); font-weight:700; }
 .ut-sum b { font-size:18px; font-variant-numeric:tabular-nums; }
+.ut-sum.ut-close { grid-template-columns:repeat(3,minmax(0,1fr)); padding:12px 14px; border-radius:10px; background:#f3f6f2; margin-top:0; }
+.ut-sum.ut-close b { font-size:16px; }
+@media (max-width:600px){ .ut-spacer { display:none; } }
+.ut-sum.ut-close small { display:block; font-size:11px; color:var(--mem-muted); white-space:nowrap; }
 .ut-cost { margin-top:8px; text-align:right; min-height:18px; }
 .link-btn { background:none; border:0; padding:0; color:var(--mem-action); font-weight:700; font-size:12px; cursor:pointer; text-decoration:underline; }
 .ut-tbl th { text-align:center; }
@@ -500,8 +504,10 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 @media (max-width:600px){ .cf-book td, .cf-book th { padding:8px 4px; font-size:12px; } .cf-book td.cf-st { white-space:normal; line-height:1.2; min-width:56px; } }
 .cf-hold { color:var(--mem-green); font-weight:600; }
 .cf-act { gap:6px; justify-content:flex-end; flex-wrap:nowrap; }
-.cf-hist-toggle { display:block; margin:12px 0 0; padding:4px 0; background:none; border:0; font:inherit; font-size:12.5px; color:var(--mem-muted); cursor:pointer; }
-.cf-hist-toggle:hover, .cf-hist-toggle[aria-expanded="true"] { color:var(--mem-green); }
+.cf-head { align-items:center; margin-bottom:12px; }
+.cf-head .section-title { margin:0; }
+.cf-head button[aria-expanded="true"] { border-color:var(--mem-green); color:var(--mem-green); }
+.cf-hist-title { margin:18px 0 0; padding-top:14px; border-top:1px solid var(--mem-line); font-size:13px; font-weight:700; color:#42625a; }
 .cf-hist { margin-top:6px; font-size:13px; }
 .cf-hist td { white-space:nowrap; }
 @media (min-width:601px){ .cf-hist td.num { text-align:center; } }
@@ -629,6 +635,25 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 
 /* Bảng có tiêu đề cột canh giữa (chị muốn mọi tiêu đề cột canh giữa) */
 .tbl.hc th, .tbl.hc th.num { text-align:center; }
+.ut-tbl tr.ut-open td { background:#f3f6f2; color:var(--mem-muted); }
+.ut-tbl tr.ut-open .ut-day small { color:var(--mem-muted); }
+/* Điện nước → So sánh chi nhánh */
+.uc-tbl th { text-align:center; white-space:nowrap; }
+.uc-tbl th, .uc-tbl td { padding-left:14px; padding-right:14px; }
+.uc-tbl td.num { white-space:nowrap; }
+.uc-tag { display:block; font-size:11px; font-weight:600; color:var(--mem-muted); margin-top:2px; }
+.uc-tag.bill { color:var(--mem-action); }
+.uc-label { white-space:nowrap; }
+.uc-label small { display:block; font-size:11px; color:var(--mem-muted); }
+.uc-tbl tr.uc-strong td { font-weight:700; background:#f3f6f2; }
+.uc-diff small { display:block; font-size:11px; }
+.uc-diff.up { color:#b45309; }
+.uc-diff.dn { color:var(--mem-action); }
+.uc-trend .uc-g { border-left:1px solid var(--mem-line, #e6e8e3); }
+.uc-month { white-space:nowrap; font-weight:700; text-align:center; }
+.uc-est { display:block; font-size:10.5px; color:var(--mem-muted); }
+.uc-tbl .uc-label, .uc-tbl .uc-month { position:sticky; left:0; background:#fff; z-index:1; }
+.uc-tbl tr.uc-strong .uc-label { background:#f3f6f2; }
 
 /* Báo cáo ngày (Marketing): trên điện thoại chỉ giữ nhãn cùng thứ với ngày đang xem; thanh tab cuộn ngang */
 @media (max-width:640px){ .bars .x.minor { visibility:hidden; } .seg.scroll { max-width:100%; overflow-x:auto; } .seg.scroll button { white-space:nowrap; } }

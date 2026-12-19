@@ -1,10 +1,11 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
+import { pickBranch } from '../../core/BranchSelect'
 import { MonthNav } from '../../core/DateRange'
-import { addDays, monthLabel, monthRange, money, thisMonth, today, vnDate } from '../../core/format'
+import { addDays, monthLabel, monthRange, money, shiftMonth, thisMonth, today, vnDate } from '../../core/format'
 import { ErrorBox, Loading, Modal, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { isStore } from './PhotoBits'
-import { listMeterHistory, listMeters, listUtilityMonths, saveMeter, saveUtilityMonth, type Meter, type MeterHistory } from './api'
+import { listMeterHistory, listMeters, listUtilityMonths, saveMeter, saveUtilityMonth, type Meter, type MeterHistory, type UtilityMonth } from './api'
 import { dailyUse } from './utility'
 
 /** Chưa có hóa đơn nào thì tạm dùng đơn giá điện bình quân (đã gồm VAT) theo hóa đơn EVN 2026 của các cửa hàng. */
@@ -25,7 +26,7 @@ const parse = (s: string): number | null => (s.trim() === '' ? null : Number(s.r
 const gap = (a: string, b: string) => Math.max(1, Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000))
 
 /** Lượng dùng của mỗi lần ghi so với lần ghi trước đó, so sánh với ngày trước và bình quân 7 lần gần nhất. */
-interface Stat { use: number; days: number; perDay: number; delta: number | null; diff: number | null; high: boolean }
+interface Stat { use: number; days: number; perDay: number; delta: number | null; diff: number | null; high: boolean; vsMonth?: string }
 function stats(rows: Meter[], k: Key): Map<string, Stat> {
   const out = new Map<string, Stat>()
   const rates: number[] = []
@@ -56,8 +57,7 @@ export default function Utilities() {
   const { branches: all, branchId, can } = useAuth()
   const toast = useToast()
   const branches = all.filter(isStore)
-  const [brPick, setBr] = useState('')
-  const br = brPick || branches.find((b) => b.id === branchId)?.id || branches[0]?.id || ''
+  const br = pickBranch(branches, branchId)
   const [ym, setYmRaw] = useState(thisMonth())
   const [closing, setClosing] = useState(false)
   const [opening, setOpening] = useState(false)
@@ -65,13 +65,15 @@ export default function Utilities() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const setYm = (x: string) => { setYmRaw(x); setEdit(null); setErr('') }
+  useEffect(() => { setEdit(null); setErr('') }, [br])
   const m = monthRange(ym)
   const now = today()
   const openDate = addDays(m.from, -1) // số đầu kỳ = chỉ số ngày cuối tháng trước
   const canEdit = can('store.utility')
   const meters = useAsync(() => (br ? listMeters(br, addDays(m.from, -40), m.to) : Promise.resolve([] as Meter[])), [br, ym])
-  const months = useAsync(() => (br ? listUtilityMonths(br) : Promise.resolve([])), [br, ym])
-  const rows = useMemo(() => [...(meters.data ?? [])].sort((a, b) => (a.read_date < b.read_date ? -1 : 1)), [meters.data])
+  const monthsQ = useAsync(() => (br ? listUtilityMonths(br) : Promise.resolve([])), [br, ym])
+  const months = { ...monthsQ, data: monthsQ.data?.filter((x) => x.branch_id === br) }
+  const rows = useMemo(() => (meters.data ?? []).filter((r) => r.branch_id === br).sort((a, b) => (a.read_date < b.read_date ? -1 : 1)), [meters.data, br])
   const byDate = useMemo(() => new Map(rows.map((r) => [r.read_date, r])), [rows])
   const inMonth = rows.filter((r) => r.read_date >= m.from && r.read_date <= m.to)
   const hist = useAsync(() => listMeterHistory(rows.filter((r) => r.read_date >= openDate && r.read_date <= m.to).map((r) => r.id)).catch(() => [] as MeterHistory[]), [meters.data])
@@ -96,14 +98,29 @@ export default function Utilities() {
     const bills = (months.data ?? []).filter((x) => x.month < ym).sort((a, b) => (a.month < b.month ? 1 : -1))
     const eb = bills.find((x) => (x.kwh ?? 0) > 0 && (x.electric_cost ?? 0) > 0)
     const wb = bills.find((x) => (x.m3 ?? 0) > 0 && (x.water_cost ?? 0) > 0)
-    const ep = eb ? (eb.electric_cost as number) / (eb.kwh as number) : DEFAULT_KWH_PRICE
-    const wp = wb ? (wb.water_cost as number) / (wb.m3 as number) : null
+    // Tháng đang xem đã chốt tiền thì dùng đơn giá của chính tháng đó
+    const own = (months.data ?? []).find((x) => x.month === ym)
+    const oe = own && (own.kwh ?? 0) > 0 && (own.electric_cost ?? 0) > 0
+    const ow = own && (own.m3 ?? 0) > 0 && (own.water_cost ?? 0) > 0
+    const ep = oe ? (own.electric_cost as number) / (own.kwh as number) : eb ? (eb.electric_cost as number) / (eb.kwh as number) : DEFAULT_KWH_PRICE
+    const wp = ow ? (own.water_cost as number) / (own.m3 as number) : wb ? (wb.water_cost as number) / (wb.m3 as number) : null
     return {
-      electric: { ...e, price: ep, priceFrom: eb ? eb.month : null, est: e.proj * ep },
-      water: { ...w, price: wp, priceFrom: wb ? wb.month : null, est: wp === null ? null : w.proj * wp },
+      electric: { ...e, price: ep, priceFrom: oe ? ym : eb ? eb.month : null, est: e.proj * ep },
+      water: { ...w, price: wp, priceFrom: ow ? ym : wb ? wb.month : null, est: wp === null ? null : w.proj * wp },
     }
-  }, [rows, ym, months.data])
+  }, [rows, ym, months.data, br])
   const actual = (months.data ?? []).find((x) => x.month === ym)
+  // Ngày ghi đầu tiên chưa có hôm trước để so: so với bình quân/ngày tháng trước (theo hóa đơn)
+  const pm = shiftMonth(ym, -1)
+  const pb = (months.data ?? []).find((x) => x.month === pm)
+  const prevRate = { electric: pb?.kwh ? pb.kwh / monthRange(pm).days : null, water: pb?.m3 ? pb.m3 / monthRange(pm).days : null }
+  const cmpOf = (k: Key, d: string): Stat | undefined => {
+    const x = st[k].get(d)
+    const r = prevRate[k]
+    if (!x || x.delta !== null || !r) return x
+    return { ...x, delta: x.perDay - r, diff: (x.perDay - r) / r, vsMonth: monthLabel(pm).replace('Tháng ', 'T').replace(/\/\d{4}$/, '') }
+  }
+  const openRow = byDate.get(openDate)
 
   // Mỗi ngày trong tháng dùng bao nhiêu (nhiều ngày gộp một lần ghi thì chia đều)
   const daily = useMemo(() => {
@@ -145,12 +162,11 @@ export default function Utilities() {
     <div className="stack">
       <div className="spread">
         <div className="row">
-          {branches.length > 1 && <select className="input" aria-label="Cửa hàng" value={br} onChange={(e) => { setBr(e.target.value); setEdit(null); setErr('') }}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
           <MonthNav value={ym} onChange={setYm} />
         </div>
         {can('store.check') && (
           <div className="row">
-            <button className="mem-btn" onClick={() => setClosing(true)} disabled={!br}>Nhập hóa đơn tháng</button>
+            <button className="mem-btn" onClick={() => setClosing(true)} disabled={!br}>Chốt tiền tháng</button>
           </div>
         )}
       </div>
@@ -161,22 +177,26 @@ export default function Utilities() {
             {KEYS.map(({ k, label, unit }) => {
               const c = calc[k]
               const cost = k === 'electric' ? actual?.electric_cost : actual?.water_cost
+              const billQty = k === 'electric' ? actual?.kwh : actual?.m3
+              // Chưa đủ chỉ số để tính lượng dùng nhưng đã chốt tiền: lấy theo số đã chốt
+              const fromBill = c.used === 0 && cost != null && (billQty ?? 0) > 0
+              const used = fromBill ? (billQty as number) : c.used
               return (
                 <div key={k} className="mem-card">
                   <div className="spread"><b>{label}</b><span className="mem-caption">{unit}</span></div>
                   <div className="ut-sum">
                     <div><span>Đầu kỳ</span><b>{fv(c.start)}</b>{canEdit && <button className="link-btn" onClick={() => setOpening(true)}>Sửa</button>}</div>
                     <div><span>Hiện tại</span><b>{fv(c.cur)}</b></div>
-                    <div><span>Đã dùng</span><b>{c.start === null && c.cur === null ? '—' : f2(c.used)}</b></div>
+                    <div><span>Đã dùng</span><b>{!fromBill && c.start === null && c.cur === null ? '—' : f2(used)}</b></div>
                     <div><span>Đơn giá</span><b>{c.price === null ? '—' : money(c.price)}</b></div>
-                    <div className="ut-total"><span>Thành tiền</span><b>{c.price === null || (c.start === null && c.cur === null) ? '—' : money(c.used * c.price)}</b></div>
+                    <div className="ut-total"><span>Thành tiền</span><b>{fromBill ? money(cost as number) : c.price === null || (c.start === null && c.cur === null) ? '—' : money(c.used * c.price)}</b></div>
                   </div>
                   <div className="mem-caption ut-cost">
                     {cost != null ? <>Theo hóa đơn: <b>{money(cost)}</b></> : c.used > 0 ? (
                       <>Bình quân {f1(c.perDay)} {unit}/ngày{c.est !== null && <> · ước cả tháng ≈ <b>{money(c.est)}</b></>}
 </>
                     ) : ' '}
-                    <small className="ut-price">{c.price === null ? 'Chưa có hóa đơn nước để tính đơn giá' : `Đơn giá ${c.priceFrom ? `theo hóa đơn ${monthLabel(c.priceFrom).toLowerCase()}` : 'tạm tính'}, đã gồm VAT`}</small>
+                    <small className="ut-price">{c.price === null ? 'Chưa có tiền nước tháng trước để tính đơn giá' : c.priceFrom === ym ? 'Đơn giá chốt của tháng này, đã gồm VAT' : `Đơn giá ${c.priceFrom ? `theo ${monthLabel(c.priceFrom).toLowerCase()}` : 'tạm tính'}, đã gồm VAT`}</small>
                   </div>
                 </div>
               )
@@ -194,7 +214,18 @@ export default function Utilities() {
                 <tr><th rowSpan={2} className="ut-day-h">Ngày</th><th colSpan={3} className="ut-g">Điện (kWh)</th><th colSpan={3} className="ut-g">Nước (m³)</th><th rowSpan={2} /></tr>
                 <tr>{KEYS.map(({ k }) => <Fragment key={k}><th className="ut-g">Chỉ số</th><th>Dùng</th><th>So hôm trước</th></Fragment>)}</tr>
               </thead>
-              <tbody>{days.map((d) => {
+              <tbody>
+                {(openRow || calc.electric.start !== null || calc.water.start !== null) && (
+                  <tr className="ut-open">
+                    <td className="ut-day">{vnDate(openDate).slice(0, 5)}<small>Đầu kỳ</small></td>
+                    {KEYS.map(({ k }) => {
+                      const v = openRow?.[k] ?? calc[k].start
+                      return <Fragment key={k}><td className="num ut-g">{v != null ? fk(k, v) : '—'}</td><td /><td /></Fragment>
+                    })}
+                    <td />
+                  </tr>
+                )}
+                {days.map((d) => {
                 const r = byDate.get(d)
                 const editing = edit?.date === d
                 const high = KEYS.some(({ k }) => st[k].get(d)?.high)
@@ -217,7 +248,7 @@ export default function Utilities() {
                           <Fragment key={k}>
                             <td className="num ut-g">{r?.[k] != null ? fk(k, r[k] as number) : d > now ? '' : '—'}</td>
                             <td className="num">{x ? <>{fk(k, x.use)}{x.days > 1 && <small className="ut-sub">{x.days} ngày · {f1(x.perDay)}/ngày</small>}</> : ''}</td>
-                            <td className="num"><Cmp s={x} k={k} /></td>
+                            <td className="num"><Cmp s={cmpOf(k, d)} k={k} /></td>
                           </Fragment>
                         )
                       })}
@@ -270,7 +301,7 @@ export default function Utilities() {
         </>
       )}
       {opening && <OpeningForm branch={br} date={openDate} cur={byDate.get(openDate)} start={{ e: calc.electric.start, w: calc.water.start }} onClose={() => setOpening(false)} onSaved={meters.reload} />}
-      {closing && <CloseMonthForm branch={br} ym={ym} cur={actual} estKwh={calc.electric.proj} estM3={calc.water.proj} onClose={() => setClosing(false)} onSaved={months.reload} />}
+      {closing && <CloseMonthForm branch={br} ym={ym} cur={actual} prev={(months.data ?? []).filter((x) => x.month < ym).sort((a, b) => (a.month < b.month ? 1 : -1))[0]} estKwh={calc.electric.proj} estM3={calc.water.proj} onClose={() => setClosing(false)} onSaved={months.reload} />}
     </div>
   )
 }
@@ -316,7 +347,7 @@ function Cmp({ s, k }: { s?: Stat; k: Key }) {
   const flat = Math.abs(s.diff) < 0.005
   return (
     <span className={`ut-cmp${flat ? '' : up ? ' up' : ' dn'}${s.high ? ' hi' : ''}`}>
-      {flat ? '=' : up ? '▲' : '▼'} {s.delta > 0 ? '+' : ''}{fk(k, s.delta)}<small>{flat ? '0%' : `${up ? '+' : ''}${Math.round(s.diff * 100)}%`}</small>
+      {flat ? '=' : up ? '▲' : '▼'} {s.delta > 0 ? '+' : ''}{fk(k, s.delta)}<small>{flat ? '0%' : `${up ? '+' : ''}${Math.round(s.diff * 100)}%`}{s.vsMonth && ` so TB ${s.vsMonth}`}</small>
     </span>
   )
 }
@@ -365,24 +396,68 @@ function OpeningForm({ branch, date, cur, start, onClose, onSaved }: { branch: s
   )
 }
 
-function CloseMonthForm({ branch, ym, cur, estKwh, estM3, onClose, onSaved }: { branch: string; ym: string; cur?: { kwh: number | null; m3: number | null; electric_cost: number | null; water_cost: number | null; note: string }; estKwh: number; estM3: number; onClose: () => void; onSaved: () => void }) {
+/** Tiền theo đơn giá: lượng × đơn giá chưa VAT × (1 + VAT%) + phí (đã gồm VAT), làm tròn đồng. */
+const byPrice = (qty: number, price: number, vat: number, fee = 0) => Math.round(qty * price * (1 + vat / 100)) + fee
+
+/**
+ * Chốt tiền điện nước một tháng. Hai cách: theo hóa đơn (ghi tổng tiền trên hóa đơn) hoặc theo đơn giá
+ * (chi nhánh thuê lại, chủ nhà tính theo đơn giá: chưa VAT, % VAT, phí thoát nước). Đơn giá mặc định lấy tháng trước.
+ */
+function CloseMonthForm({ branch, ym, cur, prev, estKwh, estM3, onClose, onSaved }: { branch: string; ym: string; cur?: UtilityMonth; prev?: UtilityMonth; estKwh: number; estM3: number; onClose: () => void; onSaved: () => void }) {
   const toast = useToast()
+  const src = cur?.electric_price != null || cur?.water_price != null ? cur : cur ? undefined : prev?.electric_price != null || prev?.water_price != null ? prev : undefined
+  const [mode, setMode] = useState<'bill' | 'price'>(src ? 'price' : 'bill')
   const [kwh, setKwh] = useState(cur?.kwh ?? Math.round(estKwh)); const [m3, setM3] = useState(cur?.m3 ?? Math.round(estM3))
   const [ec, setEc] = useState(cur?.electric_cost ?? 0); const [wc, setWc] = useState(cur?.water_cost ?? 0)
+  const [ep, setEp] = useState(src?.electric_price ?? 0); const [ev, setEv] = useState(src?.electric_vat ?? 10)
+  const [wp, setWp] = useState(src?.water_price ?? 0); const [wv, setWv] = useState(src?.water_vat ?? 5)
+  const [wf, setWf] = useState(cur?.water_fee ?? 0)
   const [note, setNote] = useState(cur?.note ?? '')
+  const eTotal = mode === 'price' ? byPrice(kwh, ep, ev) : ec
+  const wTotal = mode === 'price' ? byPrice(m3, wp, wv, wf) : wc
+  const pct = (v: string) => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : 0 }
   async function go() {
-    try { await saveUtilityMonth({ branch_id: branch, month: ym, kwh, m3, electric_cost: ec, water_cost: wc, note: note.trim() }); toast('Đã chốt số thật'); onSaved(); onClose() } catch (e) { toast(errText(e), true) }
+    const priced = mode === 'price'
+    try {
+      await saveUtilityMonth({
+        branch_id: branch, month: ym, kwh, m3, electric_cost: eTotal, water_cost: wTotal, note: note.trim(),
+        electric_price: priced ? ep : null, electric_vat: priced ? ev : null, water_price: priced ? wp : null, water_vat: priced ? wv : null, water_fee: priced ? wf : null,
+      })
+      toast('Đã chốt tiền điện nước'); onSaved(); onClose()
+    } catch (e) { toast(errText(e), true) }
   }
   return (
-    <Modal title={`Chốt số thật ${monthLabel(ym)}`} onClose={onClose}>
+    <Modal title={`Chốt tiền điện nước ${monthLabel(ym).toLowerCase()}`} onClose={onClose}>
       <div className="stack">
+        <div className="seg" role="tablist" aria-label="Cách nhập">
+          <button role="tab" aria-selected={mode === 'bill'} className={mode === 'bill' ? 'on' : ''} onClick={() => setMode('bill')}>Theo hóa đơn</button>
+          <button role="tab" aria-selected={mode === 'price'} className={mode === 'price' ? 'on' : ''} onClick={() => setMode('price')}>Theo đơn giá</button>
+        </div>
         <div className="form-grid">
           <div className="field"><label htmlFor="cm-k">Điện tiêu thụ (kWh)</label><input id="cm-k" className="input" type="number" value={kwh} onChange={(e) => setKwh(Number(e.target.value))} /></div>
           <div className="field"><label htmlFor="cm-m">Nước tiêu thụ (m³)</label><input id="cm-m" className="input" type="number" value={m3} onChange={(e) => setM3(Number(e.target.value))} /></div>
-          <div className="field"><label htmlFor="cm-ec">Tiền điện trên hóa đơn</label><MoneyInput id="cm-ec" value={ec} onChange={setEc} /></div>
-          <div className="field"><label htmlFor="cm-wc">Tiền nước trên hóa đơn</label><MoneyInput id="cm-wc" value={wc} onChange={setWc} /></div>
+          {mode === 'bill' ? (
+            <>
+              <div className="field"><label htmlFor="cm-ec">Tiền điện trên hóa đơn</label><MoneyInput id="cm-ec" value={ec} onChange={setEc} /></div>
+              <div className="field"><label htmlFor="cm-wc">Tiền nước trên hóa đơn</label><MoneyInput id="cm-wc" value={wc} onChange={setWc} /></div>
+            </>
+          ) : (
+            <>
+              <div className="field"><label htmlFor="cm-ep">Đơn giá điện chưa VAT (đ/kWh)</label><MoneyInput id="cm-ep" value={ep} onChange={setEp} /></div>
+              <div className="field"><label htmlFor="cm-wp">Đơn giá nước chưa VAT (đ/m³)</label><MoneyInput id="cm-wp" value={wp} onChange={setWp} /></div>
+              <div className="field"><label htmlFor="cm-ev">VAT điện (%)</label><input id="cm-ev" className="input" inputMode="decimal" value={ev} onChange={(e) => setEv(pct(e.target.value))} /></div>
+              <div className="field"><label htmlFor="cm-wv">VAT nước (%)</label><input id="cm-wv" className="input" inputMode="decimal" value={wv} onChange={(e) => setWv(pct(e.target.value))} /></div>
+              <div className="ut-spacer" />
+              <div className="field"><label htmlFor="cm-wf">Phí thoát nước &amp; XLNT (gồm VAT)</label><MoneyInput id="cm-wf" value={wf} onChange={setWf} /></div>
+            </>
+          )}
         </div>
-        <div className="mem-caption">Đơn giá: điện {kwh > 0 && ec > 0 ? `${money(ec / kwh)}/kWh` : '—'} · nước {m3 > 0 && wc > 0 ? `${money(wc / m3)}/m³` : '—'} (tiền trên hóa đơn đã gồm VAT). Tháng sau ước tính theo đơn giá này.</div>
+        <div className="ut-sum ut-close">
+          <div><span>Tiền điện</span><b>{money(eTotal)}</b><small>{kwh > 0 && eTotal > 0 ? `${money(eTotal / kwh)}/kWh gồm VAT` : '—'}</small></div>
+          <div><span>Tiền nước</span><b>{money(wTotal)}</b><small>{m3 > 0 && wTotal > 0 ? `${money(wTotal / m3)}/m³ gồm VAT${mode === 'price' && wf ? ' và phí' : ''}` : '—'}</small></div>
+          <div className="ut-total"><span>Cộng</span><b>{money(eTotal + wTotal)}</b></div>
+        </div>
+        <div className="mem-caption">Tháng sau ước tính tiền theo đơn giá gồm VAT ở trên.</div>
         <div className="field"><label htmlFor="cm-n">Ghi chú</label><input id="cm-n" className="input" value={note} onChange={(e) => setNote(e.target.value)} /></div>
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="mem-btn" onClick={onClose}>Hủy</button><button className="mem-btn mem-btn-primary" onClick={() => void go()}>Lưu</button></div>
       </div>

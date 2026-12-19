@@ -33,7 +33,7 @@ export const financeModule: AppModule = {
     { path: '/finance/forecast', element: <Forecast />, perm: 'finance.report' },
     { path: '/finance/pnl', element: <PnL />, perm: 'finance.report' },
     // Đường cũ: chuyển sang mục Kho & hàng hoá
-    { path: '/finance/food-cost', element: <Navigate to="/kho/food-cost" replace />, perm: 'finance.report' },
+    { path: '/finance/food-cost', element: <Navigate to="/kho/gia-von" replace />, perm: 'finance.report' },
     { path: '/finance/settings', element: <FinanceSettings />, perm: 'finance.settings' },
   ],
 }

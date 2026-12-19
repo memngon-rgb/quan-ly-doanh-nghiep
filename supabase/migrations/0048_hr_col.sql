@@ -1,7 +1,6 @@
 -- =====================================================================
--- 0044_hr_col.sql  |  NHÂN SỰ · COL (CHI PHÍ LƯƠNG)
+-- 0048_hr_col.sql  |  NHÂN SỰ · COL (CHI PHÍ LƯƠNG)
 -- Chỉ THÊM bảng và quyền. Chạy lại nhiều lần vẫn an toàn.
--- (Số 0044: bỏ trống 0042, 0043 cho nhánh Marketing đang chờ gộp.)
 --   hr_col_snapshots : số COL theo tháng, mỗi tháng 1 dòng. Cột data giữ nguyên
 --                      khối JSON "số tháng dạng máy đọc" của file gốc
 --                      MEM_COL_chi-phi-luong_HRM.md trên Drive (bản gốc duy nhất).

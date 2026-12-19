@@ -1,30 +1,34 @@
+import { Navigate } from 'react-router-dom'
 import { IconBox, IconChart, IconTrend } from '../../core/icons'
 import type { AppModule } from '../../core/types'
-import FoodCost from './FoodCost'
-import InvCost from './InvCost'
-import Stock from './Stock'
-import StockCheck from './StockCheck'
+import GiaNvl from './GiaNvl'
+import GiaVon from './GiaVon'
+import TongQuan from './TongQuan'
 
 const G = 'Kho & hàng hoá'
 
 /**
- * MÔ-ĐUN KHO & HÀNG HOÁ: mọi thứ về hàng hoá ở một chỗ — giá vốn, giá nhập, food cost, tồn kho, kiểm hàng.
- * Bảng: inv_* (đồng bộ iPOS Inventory), fin_item_* (food cost)  ·  Quyền: dùng lại finance.report, store.overview
+ * MÔ-ĐUN KHO & HÀNG HOÁ, 3 trang:
+ *  - Tổng quan hàng hoá: food cost, nhập hàng, tồn kho, NVL tăng giá, công thức mới
+ *  - Giá NVL: giá nhập từng đợt + giá vốn NVL, bán thành phẩm
+ *  - Giá vốn & food cost: từng món — giá bán, giá vốn, % cost, biến động
+ * Giá vốn duy nhất = iPOS Inventory (bảng inv_*, view v_item_food_cost từ 0045). Quyền: finance.report
  */
 export const inventoryModule: AppModule = {
   id: 'inventory',
   title: G,
   nav: [
-    { path: '/kho/gia-von', label: 'Giá vốn & giá nhập', icon: <IconChart />, perm: 'finance.report', group: G },
-    { path: '/kho/food-cost', label: 'Food cost %', icon: <IconTrend />, perm: 'finance.report', group: G },
-    { path: '/kho/ton-kho', label: 'Tồn kho', icon: <IconBox />, perm: 'finance.report', group: G },
-    // Kiểm hàng chưa làm: tạm chỉ quản lý thấy, không đưa cho thu ngân
-    { path: '/kho/kiem-hang', label: 'Kiểm hàng', icon: <IconBox />, perm: 'store.overview', group: G },
+    { path: '/kho/tong-quan', label: 'Tổng quan hàng hoá', icon: <IconBox />, perm: 'finance.report', group: G },
+    { path: '/kho/gia-nvl', label: 'Giá nguyên vật liệu', icon: <IconChart />, perm: 'finance.report', group: G },
+    { path: '/kho/gia-von', label: 'Giá vốn & food cost', icon: <IconTrend />, perm: 'finance.report', group: G },
   ],
   routes: [
-    { path: '/kho/gia-von', element: <InvCost />, perm: 'finance.report' },
-    { path: '/kho/food-cost', element: <FoodCost />, perm: 'finance.report' },
-    { path: '/kho/ton-kho', element: <Stock />, perm: 'finance.report' },
-    { path: '/kho/kiem-hang', element: <StockCheck />, perm: 'store.overview' },
+    { path: '/kho/tong-quan', element: <TongQuan />, perm: 'finance.report' },
+    { path: '/kho/gia-nvl', element: <GiaNvl />, perm: 'finance.report' },
+    { path: '/kho/gia-von', element: <GiaVon />, perm: 'finance.report' },
+    // đường cũ tự chuyển
+    { path: '/kho/food-cost', element: <Navigate to="/kho/gia-von" replace />, perm: 'finance.report' },
+    { path: '/kho/ton-kho', element: <Navigate to="/kho/tong-quan" replace />, perm: 'finance.report' },
+    { path: '/kho/kiem-hang', element: <Navigate to="/kho/tong-quan" replace />, perm: 'finance.report' },
   ],
 }

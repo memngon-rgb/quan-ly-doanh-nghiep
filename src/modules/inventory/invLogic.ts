@@ -234,3 +234,36 @@ export function summaryText(changes: PriceChange[], recipes: Recipe[], sinceIso:
   }
   return out
 }
+
+/** Các đợt nhập của một mặt hàng (gộp theo phiếu, giá bình quân theo lượng), mới nhất trước */
+export function batchesOf(lines: PurchaseLine[], itemId: string): Batch[] {
+  const m = new Map<string, { date: string; amt: number; qty: number; supplier: string; warehouse: string }>()
+  for (const l of lines) {
+    if (l.item_id !== itemId || !l.main_qty || l.main_price == null) continue
+    const b = m.get(l.gr_id) ?? { date: l.gr_date, amt: 0, qty: 0, supplier: l.supplier_name ?? '', warehouse: l.warehouse_id ?? '' }
+    b.amt += Number(l.main_price) * Number(l.main_qty)
+    b.qty += Number(l.main_qty)
+    m.set(l.gr_id, b)
+  }
+  return [...m.entries()]
+    .map(([gr_id, b]) => ({ gr_id, date: b.date, price: b.qty ? b.amt / b.qty : 0, qty: b.qty, supplier: b.supplier, warehouse: b.warehouse }))
+    .filter((b) => b.price > 0)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.gr_id.localeCompare(a.gr_id))
+}
+
+/** Kho Inventory của một chi nhánh workspace (ghép theo tên) */
+export function warehouseOfBranch(branchName: string | undefined): string | null {
+  const s = (branchName ?? '').toLowerCase()
+  if (s.includes('cửu long')) return 'X55DRP288PVX'
+  if (s.includes('thảo điền')) return 'Z16KG3GLLQ9X'
+  if (s.includes('nguyễn trãi')) return 'X3KQ24248J2X'
+  return null
+}
+
+/** Chọn công thức hợp kênh bán: đúng kênh → công thức mọi kênh → công thức đầu tiên */
+export function recipeFor(recipes: Recipe[], itemId: string, channel: string | null, warehouse: string | null): Recipe | null {
+  const rs = recipes.filter((r) => r.active && r.item_id === itemId && (!warehouse || !r.warehouses.length || r.warehouses.includes(warehouse)))
+  if (!rs.length) return null
+  const ch = (channel ?? '').toUpperCase()
+  return rs.find((r) => ch && (r.channel ?? '').toUpperCase() === ch) ?? rs.find((r) => !r.channel) ?? rs[0]
+}

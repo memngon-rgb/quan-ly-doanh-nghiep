@@ -4,12 +4,12 @@ import { Navigate } from 'react-router-dom'
 import StoreSection, { StoreIndex } from './StoreHub'
 import StoreOverview from './Overview'
 
-const ANY = 'store.shift|store.review|store.revenue|store.close|store.cash|store.utility|store.view'
+const ANY = 'store.shift|store.review|store.revenue|store.close|store.cash|store.utility|store.utility_compare|store.view'
 const SALES = 'store.close|store.view'
 const RECON = 'store.revenue|store.view'
 const CASH = 'store.close|store.cash|store.view'
 const REVIEWS = 'store.review|store.shift|store.view'
-const UTILITIES = 'store.utility|store.view'
+const UTILITIES = 'store.utility|store.utility_compare|store.view'
 
 /** MÔ-ĐUN BÁO CÁO CỬA HÀNG. Bảng: store_*  ·  Quyền: store.* (mỗi tab một quyền, store.overview cho Tổng quan) */
 export const storeModule: AppModule = {
@@ -31,6 +31,6 @@ export const storeModule: AppModule = {
     { path: '/store/cash', element: <StoreSection key="cash" section="cash" />, perm: CASH },
     { path: '/store/reviews', element: <StoreSection key="reviews" section="reviews" />, perm: REVIEWS },
     { path: '/store/utilities', element: <StoreSection key="utilities" section="utilities" />, perm: UTILITIES },
-    { path: '/store/stock', element: <Navigate to="/kho/kiem-hang" replace />, perm: 'store.overview' },
+    { path: '/store/stock', element: <Navigate to="/kho/tong-quan" replace />, perm: 'store.overview' },
   ],
 }

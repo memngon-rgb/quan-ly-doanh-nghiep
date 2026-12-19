@@ -3,6 +3,7 @@ import { clearDraft, readDraft, writeDraft } from '../../core/draft'
 import { MonthNav } from '../../core/DateRange'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../core/auth'
+import { pickBranch } from '../../core/BranchSelect'
 import { addDays, money, monthLabel, monthRange, num, shiftMonth, thisMonth, today, vnDate } from '../../core/format'
 import { ErrorBox, Loading, Modal, errText, useAsync, useToast } from '../../core/ui'
 import { listShiftCloses } from '../finance/api'
@@ -58,14 +59,15 @@ function SlipBadge({ status }: { status: CashHandover['status'] }) {
 }
 
 export default function CashFund() {
-  const { branches: all, branchId, can, access } = useAuth()
+  const { branches: all, branchId, setBranchId, can, access } = useAuth()
   const toast = useToast()
   const branches = all.filter(isStore)
   // Phiếu đang lập dở (chuyển app trên điện thoại, trang tải lại vẫn mở lại phiếu)
   const slipKey = `slip:${access?.profile.id ?? ''}`
   const [saved] = useState(() => readDraft<{ br: string; d: HandoverDraft }>(slipKey))
-  const [brPick, setBr] = useState(saved?.br ?? '')
-  const br = brPick || branches.find((b) => b.id === branchId)?.id || branches[0]?.id || ''
+  // cửa hàng theo ô chọn chi nhánh chung ở đầu trang; phiếu lập dở của cửa hàng khác thì chuyển về cửa hàng đó
+  useEffect(() => { if (saved?.br && saved.br !== branchId && branches.some((b) => b.id === saved.br)) setBranchId(saved.br) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const br = pickBranch(branches, branchId)
   const branch = branches.find((b) => b.id === br)
   const now = today()
   const [ym, setYm] = useState(thisMonth())
@@ -170,7 +172,6 @@ export default function CashFund() {
     <div className="stack">
       <div className="spread">
         <div className="row">
-          {branches.length > 1 && <select className="input" aria-label="Cửa hàng" value={br} onChange={(e) => setBr(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
           <MonthNav value={ym} onChange={setYm} />
         </div>
         {canMake && <button className="mem-btn mem-btn-primary" disabled={loading || !!err} onClick={() => setForm(newSlip())}>Lập phiếu nộp tiền</button>}
@@ -197,7 +198,12 @@ export default function CashFund() {
           </div>
 
           <div className="mem-card">
-            <div className="section-title">Phiếu nộp tiền</div>
+            <div className="spread cf-head">
+              <div className="section-title">Phiếu nộp tiền</div>
+              <button type="button" className="mem-btn mem-btn-sm" aria-expanded={showHist} onClick={() => setShowHist(!showHist)}>
+                Lịch sử{history.data?.length ? ` (${history.data.length})` : ''}
+              </button>
+            </div>
             {!data.monthSlips.length ? <p className="mem-caption">Chưa có phiếu nào.</p> : (
               <div className="table-wrap"><table className="tbl cf-tbl cf-center">
                 <thead><tr><th>Số</th><th>Ngày nộp</th><th>Kỳ</th><th>Phải nộp</th><th>Đã đếm</th><th>Lệch</th><th>Trạng thái</th><th /></tr></thead>
@@ -226,9 +232,7 @@ export default function CashFund() {
                 })}</tbody>
               </table></div>
             )}
-            <button type="button" className="cf-hist-toggle" aria-expanded={showHist} onClick={() => setShowHist(!showHist)}>
-              {showHist ? '▾' : '▸'} Lịch sử điều chỉnh{history.data?.length ? ` (${history.data.length})` : ''}
-            </button>
+            {showHist && <div className="cf-hist-title">Lịch sử điều chỉnh</div>}
             {showHist && (cashHistoryMissing ? <p className="mem-caption cf-warn">Chưa chạy migration 0043_cash_history.sql trên Supabase nên chưa ghi lịch sử.</p>
               : !history.data?.length ? <p className="mem-caption">Tháng này chưa có điều chỉnh nào.</p> : (
               <div className="table-wrap"><table className="tbl cf-tbl cf-hist">
