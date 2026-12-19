@@ -60,13 +60,10 @@ export default function Launches({ data, date, launches, launchesError, evals, r
   )
 
   return (
-    <div className="mem-card stack">
+    <div className="mem-card stack" style={{ gap: 8 }}>
       <div className="spread">
-        <div>
-          <div className="section-title">Sản phẩm mới</div>
-          <div className="mem-caption">Đo số phần bán mỗi ngày, tỉ lệ kèm đơn và thứ hạng của món mới từ ngày ra mắt đến {vnDate(date)}.</div>
-        </div>
-        {canEdit && <button className="mem-btn mem-btn-primary" onClick={() => setEditing('new')}>Thêm sản phẩm mới</button>}
+        <div className="section-title">Sản phẩm mới <span className="mem-caption" style={{ fontWeight: 500 }}>· hiệu quả từ ngày ra mắt đến {ddmm(date)}</span></div>
+        {canEdit && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => setEditing('new')}>Thêm sản phẩm mới</button>}
       </div>
 
       {launchesError ? (
@@ -75,7 +72,7 @@ export default function Launches({ data, date, launches, launchesError, evals, r
         <div className="empty"><b>Chưa có sản phẩm mới nào</b><div>Khi ra món mới, thêm vào đây (tên, ngày ra mắt, mã món trên iPOS) để theo dõi hiệu quả hằng ngày.</div></div>
       ) : (
         <>
-          {evals.length > 0 && <div className="mem-grid-2">{evals.map((e) => <LaunchCard key={e.launch.id} ev={e} actions={actions(e.launch)} />)}</div>}
+          {evals.length > 0 && <div className="stack" style={{ gap: 8 }}>{evals.map((e) => <LaunchCard key={e.launch.id} ev={e} actions={actions(e.launch)} />)}</div>}
           {others.length > 0 && (
             <div className="table-wrap"><table className="tbl">
               <thead><tr><th>Sản phẩm</th><th>Ngày ra mắt</th><th>Mã món</th><th>Trạng thái</th>{canEdit && <th />}</tr></thead>
@@ -92,7 +89,7 @@ export default function Launches({ data, date, launches, launchesError, evals, r
           )}
         </>
       )}
-      <div className="mem-caption">“Kèm đơn” = số phần món mới / số đơn bán lẻ cùng ngày. Doanh thu cả quán trước và sau ra mắt chỉ để tham khảo, không có nghĩa món mới là nguyên nhân.</div>
+      <div className="mem-caption">Kèm đơn = số phần món mới / số đơn bán lẻ cùng ngày. Doanh thu trước/sau ra mắt chỉ để tham khảo, không chứng minh món mới là nguyên nhân.</div>
       {editing && <LaunchForm initial={editing === 'new' ? null : editing} data={data} date={date} onClose={() => setEditing(null)} onSaved={reload} />}
     </div>
   )
@@ -103,11 +100,11 @@ function LaunchCard({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
   const v = r ? VERDICT[r.verdict] : null
   const max = r ? Math.max(0, ...r.series.map((p) => p.qty)) : 0
   const stat = (label: string, value: string, sub?: string) => (
-    <div style={{ minWidth: 0 }}><div className="mem-caption">{label}</div><div style={{ fontWeight: 850, fontSize: 17 }}>{value}</div>{sub && <div className="mem-caption">{sub}</div>}</div>
+    <div style={{ minWidth: 0 }}><div className="mem-caption" style={{ fontSize: 11 }}>{label}</div><div style={{ fontWeight: 850, fontSize: 16 }}>{value}</div>{sub && <div className="mem-caption" style={{ fontSize: 11 }}>{sub}</div>}</div>
   )
   const n1 = (x: number | null) => (x == null ? '—' : x.toLocaleString('vi-VN', { maximumFractionDigits: 1 }))
   return (
-    <div className="stack" style={{ gap: 12, border: '1px solid var(--mem-line)', borderRadius: 14, padding: 16 }}>
+    <div className="stack" style={{ gap: 8, border: '1px solid var(--mem-line)', borderRadius: 12, padding: '10px 12px' }}>
       <div className="spread" style={{ alignItems: 'flex-start' }}>
         <div style={{ minWidth: 0 }}>
           <div className="row" style={{ gap: 8 }}><b style={{ fontSize: 15 }}>{l.name}</b>{v && <span className={`mem-tag ${v.cls}`}>{v.label}</span>}</div>
@@ -119,15 +116,15 @@ function LaunchCard({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
         <div className="alert bad" role="alert"><div><div className="t">Chưa tính được hiệu quả</div><div>{errText(error)}</div></div></div>
       ) : (
         <>
-          <div className="mem-grid-2" style={{ gap: 12 }}>
-            {stat('Phần/ngày: 7 ngày đầu → 7 ngày gần nhất', `${n1(r.qtyPerDayFirst7)} → ${n1(r.qtyPerDayLast7)}`, `Tổng ${num(r.qtyTotal)} phần · ${short(r.revenueTotal)}`)}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+            {stat('Phần/ngày: 7 ngày đầu → gần nhất', `${n1(r.qtyPerDayFirst7)} → ${n1(r.qtyPerDayLast7)}`, `Tổng ${num(r.qtyTotal)} phần · ${short(r.revenueTotal)}`)}
             {stat('Tỉ lệ kèm đơn (7 ngày gần nhất)', r.attachLast7 == null ? '—' : pct(r.attachLast7), r.attachFirst7 == null ? undefined : `7 ngày đầu ${pct(r.attachFirst7)}`)}
             {stat('Hạng doanh thu 7 ngày', r.rankLast7 == null ? '—' : `#${r.rankLast7}`, r.shareLast7 == null ? undefined : `${pct(r.shareLast7)} doanh thu bán lẻ`)}
             {stat('So với mục tiêu', r.vsTarget == null ? '—' : pct(r.vsTarget), l.target_qty_per_day ? `Mục tiêu ${num(l.target_qty_per_day)} phần/ngày` : 'Chưa đặt mục tiêu')}
           </div>
           {r.series.length > 0 && (
             <div>
-              <div className="bars" style={{ height: 70, gap: 2 }} role="img" aria-label={`Số phần bán mỗi ngày của ${l.name}`}>
+              <div className="bars" style={{ height: 50, gap: 2 }} role="img" aria-label={`Số phần bán mỗi ngày của ${l.name}`}>
                 {r.series.map((p) => (
                   <div key={p.date} className="col" title={`${weekday(p.date)} ${ddmm(p.date)}: ${num(p.qty)} phần · ${short(p.revenue)}${p.attach == null ? '' : ` · kèm ${pct(p.attach)} đơn`}`}>
                     <div className="pair"><div className="b rev" style={{ width: '80%', maxWidth: 14, height: max ? `${(p.qty / max) * 100}%` : 0 }} /></div>
@@ -137,7 +134,7 @@ function LaunchCard({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
               <div className="spread mem-caption"><span>{ddmm(r.series[0].date)}</span><span>Số phần/ngày</span><span>{ddmm(r.series[r.series.length - 1].date)}</span></div>
             </div>
           )}
-          {r.reasons.length > 0 && <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          {r.reasons.length > 0 && <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, columns: '2 320px', columnGap: 24 }}>{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
         </>
       )}
     </div>

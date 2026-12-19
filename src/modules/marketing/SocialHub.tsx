@@ -23,7 +23,7 @@ export default function SocialHub() {
   }, [fromMonth])
 
   return (
-    <div className="stack">
+    <div className="stack dense">
       <PageHead title="Social media" sub="Người theo dõi, tiếp cận, tương tác của từng kênh theo tháng. Số liệu nhập tay theo ngày, tuần hoặc tháng, hoặc nhập từ file Excel." />
       <div className="seg" role="tablist" aria-label="Mục" style={{ alignSelf: 'flex-start' }}>
         <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>Tổng quan</button>
