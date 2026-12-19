@@ -78,3 +78,33 @@ export function foodCostTotals(rows: CostRow[]) {
 export const FOOD_COST_GOOD = 0.35
 export const FOOD_COST_HIGH = 0.4
 export const foodCostTone = (p: number) => (p <= FOOD_COST_GOOD ? 'var(--ok, #2e7d32)' : p > FOOD_COST_HIGH ? 'var(--danger, #c62828)' : 'var(--warn, #b26a00)')
+
+/** Food cost % một tháng: đọc view gộp tháng (0045) cho nhanh; chưa có view thì dùng view theo ngày */
+export async function loadMonthFoodPct(from: string, to: string): Promise<{ p: number; revenueEx: number; cost: number } | null> {
+  if (isDemo) return null
+  const rows: { branch_id: string; revenue: number; cost: number | null }[] = []
+  for (let page = 0; ; page++) {
+    const { data, error } = await sb().from('v_item_food_cost_month').select('branch_id,revenue,cost').eq('month', from).range(page * 1000, page * 1000 + 999)
+    if (error) {
+      if (!/schema cache|does not exist/i.test(error.message)) throw error
+      const t = foodCostTotals((await loadFoodCost('', from, to)).rows)
+      return { p: t.p, revenueEx: t.revenueEx, cost: t.cost }
+    }
+    rows.push(...((data ?? []) as typeof rows))
+    if ((data?.length ?? 0) < 1000) break
+  }
+  const sales = await listSales('', from, to)
+  const agg = new Map<string, { rev: number; vat: number }>()
+  for (const s of sales) {
+    const a = agg.get(s.branch_id) ?? { rev: 0, vat: 0 }
+    a.rev += Number(s.revenue); a.vat += Number(s.vat ?? 0)
+    agg.set(s.branch_id, a)
+  }
+  let revenueEx = 0, cost = 0
+  for (const r of rows) {
+    const a = agg.get(r.branch_id)
+    const share = a && a.rev > 0 && a.vat > 0 ? a.vat / a.rev : DEFAULT_VAT_SHARE
+    revenueEx += Number(r.revenue) * (1 - share); cost += Number(r.cost ?? 0)
+  }
+  return { p: revenueEx ? cost / revenueEx : 0, revenueEx, cost }
+}

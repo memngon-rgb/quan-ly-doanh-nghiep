@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { money, monthRange, num, pct, thisMonth, vnDate } from '../../core/format'
 import { Empty, ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
-import { FOOD_COST_HIGH, foodCostTone, foodCostTotals, loadFoodCost } from './FoodCost'
+import { FOOD_COST_HIGH, foodCostTone, loadMonthFoodPct } from './FoodCost'
 import { DAY, dt, lastSync, loadCosts, loadPurchases, loadRecipes, prevMonthOf } from './invData'
 import { ALERT_PCT, WAREHOUSES, costTable, dishImpacts, impactOf, priceChanges } from './invLogic'
 import Stock from './Stock'
@@ -11,12 +11,10 @@ async function load() {
   const { run, month } = await lastSync()
   const months = month ? [month, prevMonthOf(month)] : []
   if (!run) return null
-  const r = monthRange(thisMonth())
-  const [costs, lines, recipes, fc] = await Promise.all([
+  const [costs, lines, recipes] = await Promise.all([
     loadCosts(months), loadPurchases(new Date(Date.now() - 120 * DAY).toISOString()), loadRecipes(),
-    loadFoodCost('', r.from, r.to).catch(() => null),
   ])
-  return { run, month, prev: months[1] ?? null, costs, lines, recipes, fc }
+  return { run, month, prev: months[1] ?? null, costs, lines, recipes }
 }
 
 const th = { textAlign: 'center' as const }
@@ -28,6 +26,7 @@ const price = (v: number) => (v >= 100 ? num(v) : v.toLocaleString('vi-VN', { ma
  */
 export default function TongQuan() {
   const d = useAsync(load, [])
+  const fcQ = useAsync(() => { const r = monthRange(thisMonth()); return loadMonthFoodPct(r.from, r.to).catch(() => null) }, [])
   const [showStock, setShowStock] = useState(false)
   const data = d.data
   const ym = thisMonth()
@@ -66,7 +65,7 @@ export default function TongQuan() {
     .sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0)).slice(0, 6), [data])
   const newRecipes = active.filter((r) => r.ivt_created_at && Date.now() - +new Date(r.ivt_created_at) < 30 * DAY)
     .sort((a, b) => (b.ivt_created_at ?? '').localeCompare(a.ivt_created_at ?? ''))
-  const fcT = data?.fc ? foodCostTotals(data.fc.rows) : null
+  const fcT = fcQ.data
 
   return (
     <div className="stack">
@@ -80,7 +79,7 @@ export default function TongQuan() {
             <div className="mem-grid-4">
               <div>
                 <div className="mem-caption">Food cost % tháng {ml}</div>
-                <div className="mem-kpi" style={{ color: fcT?.revenueEx ? foodCostTone(fcT.p) : undefined }}>{fcT?.revenueEx ? pct(fcT.p) : '—'}</div>
+                <div className="mem-kpi" style={{ color: fcT?.revenueEx ? foodCostTone(fcT.p) : undefined }}>{fcQ.loading ? '…' : fcT?.revenueEx ? pct(fcT.p) : '—'}</div>
                 <Link className="mem-caption" to="/kho/gia-von">Xem từng món</Link>
               </div>
               <div><div className="mem-caption">Nhập hàng tháng {ml}</div><div className="mem-kpi">{money(purchaseTotal)}</div><div className="mem-caption">{num(new Set(monthLines.map((l) => l.gr_id)).size)} phiếu, chưa VAT</div></div>
@@ -123,7 +122,7 @@ export default function TongQuan() {
             {fcT && fcT.revenueEx > 0 && fcT.p > FOOD_COST_HIGH && <div style={{ color: 'var(--danger, #c62828)' }}>Food cost tháng này đang trên {pct(FOOD_COST_HIGH)}.</div>}
           </div>
 
-          <div className="mem-grid-2">
+          <div className="stack">
             <div className="mem-card stack">
               <div style={{ fontWeight: 800 }}>Nhập hàng tháng {ml} theo nhà cung cấp</div>
               {bySupplier.length === 0 ? <div className="mem-caption">Chưa có phiếu nhập trong tháng.</div> : (
