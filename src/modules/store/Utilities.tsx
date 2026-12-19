@@ -164,7 +164,7 @@ export default function Utilities() {
         <div className="row">
           <MonthNav value={ym} onChange={setYm} />
         </div>
-        {can('store.check') && (
+        {canEdit && (
           <div className="row">
             <button className="mem-btn" onClick={() => setClosing(true)} disabled={!br}>Chốt tiền tháng</button>
           </div>
