@@ -4,7 +4,7 @@ import { pickBranch } from '../../core/BranchSelect'
 import { ErrorBox, Loading, MoneyInput, errText, useAsync, useToast } from '../../core/ui'
 import { money, num, today, vnDate } from '../../core/format'
 import { DateRangePicker, type Range } from '../../core/DateRange'
-import { checkShiftClose, listRates, listShiftCloses, listShiftHistory, saveShiftClose } from '../finance/api'
+import { listRates, listShiftCloses, listShiftHistory, saveShiftClose } from '../finance/api'
 import type { CancelItem, CashItem, ShiftClose, ShiftHistory, ShiftLine, SlipSales } from '../finance/types'
 import { clearDraft, readDraft, writeDraft } from '../../core/draft'
 import { isStore } from './PhotoBits'
@@ -65,7 +65,7 @@ export default function ShiftCloseForm() {
   const [sales, setSales] = useState<Record<'counter' | 'app', SlipSales>>({ counter: NO_SALES, app: NO_SALES })
 
   const existing = single ? list.data?.find((c) => c.shift === shift) ?? null : null
-  const history = useAsync(() => (single && (can('store.check') || can('store.close')) ? listShiftHistory((list.data ?? []).map((c) => c.id)) : Promise.resolve([] as ShiftHistory[])), [list.data])
+  const history = useAsync(() => (single && can('store.close|finance.view') ? listShiftHistory((list.data ?? []).map((c) => c.id)) : Promise.resolve([] as ShiftHistory[])), [list.data])
   // Ca đã chốt chỉ để xem; bấm Chỉnh sửa mới mở ô
   const [editing, setEditing] = useState(false)
   useEffect(() => setEditing(false), [branch, date, shift])
@@ -159,12 +159,7 @@ export default function ShiftCloseForm() {
     } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
   }
 
-  async function check(c: ShiftClose, ok: boolean) {
-    try { await checkShiftClose(c.id, ok); list.reload?.() } catch (e) { toast(errText(e), true) }
-  }
-
   if (!stores.length) return <div className="mem-card"><p className="mem-caption">Bạn chưa được gán cửa hàng nào.</p></div>
-  const locked = !!existing?.checked_at && !can('finance.edit') && !can('store.check')
 
   return (
     <div className="stack shift-form">
@@ -269,8 +264,6 @@ export default function ShiftCloseForm() {
         {!readOnly && missingReason.length > 0 && <p className="mem-caption" style={{ color: '#b3261e' }}>Còn thiếu lý do: {missingReason.map((s) => s.label).join(', ')}.</p>}
         {!existing ? (
           <button className="mem-btn mem-btn-primary" disabled={busy || list.loading || !!list.error} onClick={() => void submit()}>{busy ? 'Đang lưu…' : `Chốt ${SHIFT_LABEL[shift].toLowerCase()}`}</button>
-        ) : locked ? (
-          <p className="mem-caption">Ca đã được kiểm, chỉ quản lý sửa được.</p>
         ) : !editing ? (
           <button key="edit" className="mem-btn mem-btn-primary" disabled={list.loading} onClick={() => setEditing(true)}>Chỉnh sửa</button>
         ) : (
@@ -281,23 +274,7 @@ export default function ShiftCloseForm() {
         )}
       </div>
 
-      {can('store.check') && (list.data ?? []).length > 0 && (
-        <div className="mem-card stack">
-          <b>Kiểm ca ngày {vnDate(date)}</b>
-          {!!history.error && <p className="mem-caption">Chưa đọc được lịch sử sửa.</p>}
-          {(list.data ?? []).map((c) => (
-            <div key={c.id} className="stack" style={{ gap: 6 }}>
-              <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-                <span>{SHIFT_LABEL[c.shift]} · {c.lines.filter((l) => (l.actual ?? 0) - 0 !== 0).length} phương thức · {c.lines.some((l) => l.reason) ? 'có lệch, xem lý do' : 'không lệch'}</span>
-                <button className="mem-btn mem-btn-sm" onClick={() => void check(c, !c.checked_at)}>{c.checked_at ? 'Bỏ dấu đã kiểm' : 'Đã kiểm'}</button>
-              </div>
-              <History now={c} rows={(history.data ?? []).filter((h) => h.shift_id === c.id)} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {existing && !can('store.check') && (history.data ?? []).some((h) => h.shift_id === existing.id) && (
+      {existing && (history.data ?? []).some((h) => h.shift_id === existing.id) && (
         <div className="mem-card">
           <History now={existing} rows={(history.data ?? []).filter((h) => h.shift_id === existing.id)} />
         </div>
@@ -324,7 +301,7 @@ function ShiftList({ rows, loading, onOpen }: { rows: ShiftClose[]; loading: boo
       <div className="section-title">Các ca đã chốt</div>
       {!list.length ? <p className="mem-caption">Chưa có ca nào đã chốt trong khoảng này.</p> : (
         <div className="table-wrap"><table className="tbl cf-tbl cf-center sc-list">
-          <thead><tr><th>Ngày</th><th>Ca</th><th>Tiền mặt</th><th>Không tiền mặt</th><th>Tổng thực thu</th><th>Chênh lệch</th><th>Kiểm</th></tr></thead>
+          <thead><tr><th>Ngày</th><th>Ca</th><th>Tiền mặt</th><th>Không tiền mặt</th><th>Tổng thực thu</th><th>Chênh lệch</th></tr></thead>
           <tbody>{list.map((c) => {
             const cash = sum(c, (l) => l.src === 'cash'); const other = sum(c, (l) => l.src !== 'cash'); const d = diff(c)
             return (
@@ -335,11 +312,10 @@ function ShiftList({ rows, loading, onOpen }: { rows: ShiftClose[]; loading: boo
                 <td className="num">{num(other)}</td>
                 <td className="num"><b>{num(cash + other)}</b></td>
                 <td className={`num ${d ? 'cf-bad' : ''}`}>{d ? num(d) : '—'}</td>
-                <td>{c.checked_at ? 'Đã kiểm' : ''}</td>
               </tr>
             )
           })}</tbody>
-          <tfoot><tr><th colSpan={2}>Tổng {list.length} ca</th><th className="num">{num(tot.cash)}</th><th className="num">{num(tot.other)}</th><th className="num">{num(tot.cash + tot.other)}</th><th className="num">{tot.diff ? num(tot.diff) : '—'}</th><th /></tr></tfoot>
+          <tfoot><tr><th colSpan={2}>Tổng {list.length} ca</th><th className="num">{num(tot.cash)}</th><th className="num">{num(tot.other)}</th><th className="num">{num(tot.cash + tot.other)}</th><th className="num">{tot.diff ? num(tot.diff) : '—'}</th></tr></tfoot>
         </table></div>
       )}
     </div>

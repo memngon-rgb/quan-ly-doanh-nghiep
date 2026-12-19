@@ -1,103 +1,279 @@
-import { useMemo } from 'react'
-import { BranchSelect } from '../../core/BranchSelect'
-import { DateRangePicker, useDateRange } from '../../core/DateRange'
+import { useEffect, useMemo, useState } from 'react'
+import { useAuth } from '../../core/auth'
 import { exportXlsx } from '../../core/excel'
-import { money, num, pct } from '../../core/format'
-import { ErrorBox, Loading, PageHead } from '../../core/ui'
+import { addDays, money, monthRange, shiftMonth, today } from '../../core/format'
+import { DateRangePicker, type Range } from '../../core/DateRange'
 import { IconDownload } from '../../core/icons'
-import { rangePlan, summarize } from './calc'
-import { useRangeData } from './data'
+import { ErrorBox, Loading, Modal, MoneyInput, PageHead, errText, useAsync, useToast } from '../../core/ui'
+import { loadDoc, loadLive, pnlTableMissing, saveDoc, type ActualData } from './pnl/api'
+import { Matrix, fmt, tone } from './pnl/Matrix'
+import { INPUT_ROWS, MODE_LABEL, compute, defaultDrivers, key, lineOf, need, type Drivers, type Live, type LineDriver, type Mode, type Result } from './pnl/model'
+import { ROWS, STORES, UNITS, UNIT_LABEL, computeTotals, total, val, type Unit, type Values } from './pnl/template'
 
-interface Line { label: string; actual: number; plan: number; kind?: 'total' | 'sub' }
+type View = 'table' | 'days'
+const mLabel = (p: string) => `T${Number(p.slice(5, 7))}/${p.slice(0, 4)}`
+const dLabel = (d: string) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '—')
 
-// TODO(handoff): Dựng lại P&L theo khung bảng P&L tháng của công ty — thiếu cột theo chi nhánh, % doanh thu, doanh thu theo kênh, phân bổ bếp tổng/văn phòng, giá vốn theo tồn đầu/cuối kỳ — làm sau khi đủ chi phí và đối soát xong; nhóm dòng theo pl_section của danh mục, chỉ phân bổ cho cửa hàng còn hoạt động trong kỳ
 export default function PnL() {
-  const [range, setRange] = useDateRange()
-  const d = useRangeData(range)
+  const { branches, can } = useAuth()
+  const toast = useToast()
+  // mặc định: từ đầu tháng đến hôm qua (số D5 về sáng hôm sau)
+  const [range, setRange] = useState<Range>(() => { const y = addDays(today(), -1); return { from: `${y.slice(0, 7)}-01`, to: y } })
+  const period = range.to.slice(0, 7)
+  const from = range.from < `${period}-01` ? `${period}-01` : range.from
+  const to = range.to > monthRange(period).to ? monthRange(period).to : range.to
+  const basePeriod = shiftMonth(period, -1)
+  const [view, setView] = useState<View>('table')
+  const [lockOpen, setLockOpen] = useState(false)
+  const [costOpen, setCostOpen] = useState(false)
 
-  const calc = useMemo(() => {
-    if (!d.data) return null
-    const { from, to } = range
-    const { cats, tx, sales, items } = d.data
-    const cur = summarize(tx.filter((t) => t.tx_date >= from && t.tx_date <= to), sales.filter((s) => s.sale_date >= from && s.sale_date <= to), cats)
-    const f = rangePlan(from, to, tx, sales, cats, items)
-    const planRev = f.revenue
-    const planCogs = planRev * f.cogsPct
-    const lines: Line[] = [
-      { label: 'Doanh thu', actual: cur.revenue, plan: planRev, kind: 'total' },
-      { label: 'Giá vốn / nguyên vật liệu', actual: cur.byGroup.cogs, plan: planCogs },
-      { label: 'Lãi gộp', actual: cur.revenue - cur.byGroup.cogs, plan: planRev - planCogs, kind: 'total' },
-      { label: 'Lương nhân sự', actual: cur.byGroup.payroll, plan: f.byGroup.payroll },
-      { label: 'Chi phí cố định', actual: cur.byGroup.fixed, plan: f.byGroup.fixed },
-      { label: 'Chi phí khác', actual: cur.byGroup.other, plan: f.byGroup.other },
-    ]
-    const actualProfit = cur.revenue - cur.expense
-    const planProfit = planRev - planCogs - f.fixed
-    lines.push({ label: 'Lợi nhuận', actual: actualProfit, plan: planProfit, kind: 'total' })
-    return { cur, f, lines }
-  }, [d.data, range.from, range.to])
+  const docs = useAsync(async () => {
+    const [actual, drv, own] = await Promise.all([loadDoc<ActualData>('actual', basePeriod), loadDoc<Drivers>('drivers', period), loadDoc<ActualData>('actual', period)])
+    return { actual, drv, own }
+  }, [period, basePeriod])
+  const live = useAsync(() => loadLive(period, branches), [period, branches.map((b) => b.id).join()])
 
-  if (d.loading) return <Loading />
-  if (d.error || !calc || !d.data) return <ErrorBox error={d.error} retry={d.reload} />
-  const { cur, f, lines } = calc
-  const catName = new Map(d.data.cats.map((c) => [c.id, c.name]))
-  const detail = Object.entries(cur.byCategory)
-    .map(([id, v]) => ({ id, name: catName.get(id) ?? 'Chưa phân loại', actual: v, plan: f.byCategory[id] }))
-    .filter((r) => d.data!.cats.find((c) => c.id === r.id)?.type !== 'income')
-    .sort((a, b) => b.actual - a.actual)
+  const [drivers, setDrivers] = useState<Drivers>(() => defaultDrivers(period))
+  useEffect(() => {
+    if (!docs.data) return
+    const saved = docs.data.drv?.data
+    // ngày chốt luôn tự lấy theo ngày cuối có doanh thu; một cách tính duy nhất
+    setDrivers(saved ? { ...defaultDrivers(period), ...saved, cutoff: undefined, scenario: 'base' } : defaultDrivers(period))
+  }, [docs.data, period])
 
-  async function exportFile() {
-    await exportXlsx(`pnl-${range.from}_${range.to}`, ['Khoản mục', 'Thực tế', 'Dự tính', 'Chênh lệch'], lines.map((l) => [l.label, l.actual, Math.round(l.plan), Math.round(l.actual - l.plan)]))
+  const base = useMemo(() => (docs.data?.actual?.data.values ? computeTotals(docs.data.actual.data.values) : null), [docs.data])
+  const res = useMemo(() => (live.data ? compute(live.data, drivers, base) : null), [live.data, drivers, base])
+
+  async function saveDrivers(next: Drivers) {
+    const n = { ...next, updatedAt: new Date().toISOString() }
+    try {
+      const where = await saveDoc<Drivers>({ period, kind: 'drivers', status: 'draft', data: n, source: 'web' })
+      setDrivers(n)
+      toast(where === 'db' ? 'Đã lưu chi phí.' : 'Đã lưu trong trình duyệt này (chưa chạy migration 0051).')
+    } catch (e) { toast(errText(e), true); throw e }
   }
+
+  if (docs.loading || live.loading) return <Loading />
+  if (docs.error || live.error || !res || !live.data) return <ErrorBox error={docs.error ?? live.error} retry={() => { docs.reload(); live.reload() }} />
+
+  const units = UNITS.filter((u) => !drivers.closed.includes(u))
+  const be = need(res, live.data, drivers, base, 'ALL', 0)
+  const picked = res.days.filter((d) => d.date >= from && d.date <= to)
+  // P&L tháng này đã có trên web (bản tạm hoặc đã chốt): chọn cả tháng thì hiện đúng số đó
+  const own = docs.data?.own ?? null
+  const locked = own?.data.values ? computeTotals(own.data.values) : null
+  const isLocked = own?.status === 'locked'
+  // tháng đã có P&L trên web chỉ có số cả tháng: chọn ngày nào trong tháng cũng hiện số cả tháng
+  const sel = locked ?? sumDays(picked)
+  // chỉ chốt khi chị bấm: tháng đã qua, chưa chốt, và có bản tạm hoặc đủ số thật đến ngày cuối
+  const canLock = can('finance.settings') && !isLocked && period < today().slice(0, 7) && (!!locked || res.remaining.length === 0)
+  const nAct = picked.filter((d) => d.actual).length
+  const nFc = picked.length - nAct
+  const views: [View, string][] = [['table', 'Bảng P&L'], ['days', 'Từng ngày']]
 
   return (
     <div className="stack">
       <PageHead
-        eyebrow="Tài chính"
-        title="Báo cáo lãi lỗ (P&L)"
-        sub="So sánh số thực tế với số dự tính, tính theo khoảng ngày đã chọn."
-        controls={<><DateRangePicker value={range} onChange={setRange} /><BranchSelect /></>}
-        right={<button className="mem-btn" onClick={() => void exportFile()}><IconDownload /> Xuất Excel</button>}
+        title={`P&L ${mLabel(period)}`}
+        controls={<>
+          <DateRangePicker value={range} onChange={setRange} />
+          {!locked && <div className="seg">{views.map(([v, l]) => <button key={v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{l}</button>)}</div>}
+        </>}
+        right={<>
+          {can('finance.settings') && !locked && <button className="mem-btn" onClick={() => setCostOpen(true)}>Sửa chi phí</button>}
+          {canLock && <button className="mem-btn mem-btn-primary" onClick={() => setLockOpen(true)}>Chốt</button>}
+          <button className="mem-btn" onClick={() => void exportMatrix(sel, units, `pnl-${from}-${to}`)}><IconDownload /> Excel</button>
+        </>}
       />
-      <div className="mem-card stack">
+
+      <div className="pnl-line">
+        {locked
+          ? <>P&L {mLabel(period)} {isLocked ? 'đã chốt' : 'bản tạm, chưa chốt'} · Lãi/lỗ cả tháng: </>
+          : <>Lãi/lỗ {dLabel(from)}–{dLabel(to)}: </>}
+        <b className={tone(total(sel, 'lai_lo'))}>{money(total(sel, 'lai_lo'))}</b>
+        {nFc > 0 && !locked && <span className="mem-caption"> ({nAct ? `${nAct} ngày số thật, ` : ''}{nFc} ngày dự kiến — số thật đến {dLabel(res.cutoff)})</span>}
+        {res.remaining.length > 0 && !locked && <> · Còn {res.remaining.length} ngày, mỗi ngày cần bán <b>{be.perDay == null ? '—' : be.perDay === 0 ? 'đã đủ hoà vốn' : money(be.perDay)}</b> để cả tháng hoà vốn</>}
+      </div>
+      {range.from < `${period}-01` && !locked && <div className="pnl-line warn">P&L tính theo từng tháng: đang hiện {dLabel(from)}–{dLabel(to)}.</div>}
+      {!base && !locked && (
+        <div className="pnl-line warn">
+          Chưa có định phí (thuê nhà, lương…) vì P&L {mLabel(basePeriod)} chưa chốt trên web — lãi đang cao hơn thực tế.
+          {pnlTableMissing() ? ' Cần chạy migration 0051 trong Supabase.' : ' Nhập tạm các khoản ở “Sửa chi phí”.'}
+        </div>
+      )}
+
+      <div className="mem-card pnl-card">
+        {(view === 'table' || locked) && <Matrix v={sel} units={units} hideZero />}
+        {view === 'days' && !locked && <DayTable days={picked} />}
+      </div>
+
+      {costOpen && <CostModal res={res} drivers={drivers} live={live.data} base={base} onSave={saveDrivers} onClose={() => setCostOpen(false)} />}
+      {lockOpen && <LockModal period={period} month={own?.data.values ?? res.month} source={own?.source ?? 'web'} onClose={() => setLockOpen(false)} onSaved={() => { setLockOpen(false); docs.reload() }} />}
+    </div>
+  )
+}
+
+/* ============================== TỪNG NGÀY ============================== */
+/** Cộng các ngày đã chọn thành một bảng P&L */
+function sumDays(days: Result['days']): Values {
+  const out: Values = {}
+  for (const d of days) for (const id of Object.keys(d.v)) for (const u of UNITS) {
+    const n = d.v[id]?.[u]
+    if (n) (out[id] ??= {})[u] = (out[id][u] ?? 0) + n
+  }
+  return out
+}
+
+function DayTable({ days }: { days: Result['days'] }) {
+  let cum = 0
+  return (
+    <div className="table-wrap">
+      <table className="tbl keep hc pnl-day">
+        <thead><tr><th>Ngày</th><th>Doanh thu</th><th>Giá vốn</th><th>Chi phí</th><th>VAT</th><th>Lãi/lỗ</th><th>Cộng dồn</th></tr></thead>
+        <tbody>
+          {days.map((d) => {
+            const r = total(d.v, 'lai_lo')
+            cum += r
+            return (
+              <tr key={d.date} className={d.actual ? '' : 'pnl-fc-row'}>
+                <td className="nowrap">{dLabel(d.date)}{!d.actual && <span className="pnl-mini">dự kiến</span>}</td>
+                <td className="num">{fmt(total(d.v, 'net'))}</td>
+                <td className="num">{fmt(total(d.v, 'S2'))}</td>
+                <td className="num">{fmt(total(d.v, 'S3') + total(d.v, 'S4'))}</td>
+                <td className="num">{fmt(total(d.v, 'vat_pay'))}</td>
+                <td className={`num ${tone(r)}`}><b>{fmt(r)}</b></td>
+                <td className={`num ${tone(cum)}`}>{fmt(cum)}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/* ============================== SỬA CHI PHÍ ============================== */
+function CostModal({ res, drivers, live, base, onSave, onClose }: { res: Result; drivers: Drivers; live: Live; base: Values | null; onSave: (d: Drivers) => Promise<void>; onClose: () => void }) {
+  const [unit, setUnit] = useState<Unit>('CL')
+  const [all, setAll] = useState(false)
+  const [busy, setBusy] = useState(false)
+  // bản nháp trong hộp: chỉ áp dụng khi bấm Lưu, bấm Huỷ là bỏ
+  const [draft, setDraft] = useState<Drivers>(drivers)
+  const changed = JSON.stringify(draft.lines) !== JSON.stringify(drivers.lines) || draft.closed.join() !== drivers.closed.join()
+  const setLine = (line: string, u: Unit, L: LineDriver | null) => setDraft((d) => {
+    const lines = { ...d.lines }
+    if (L) lines[key(line, u)] = { mode: L.mode, value: L.value, source: 'Chị sửa' }; else delete lines[key(line, u)]
+    return { ...d, lines }
+  })
+  /** doanh thu gồm thuế cả tháng của đơn vị: dùng để quy tiền ↔ % */
+  const rev = val(res.month, 'net', unit)
+  const isPct = (m: Mode) => m === 'pct' || m === 'foodcost'
+  const changeMode = (line: string, L: LineDriver, mode: Mode) => {
+    let value = L.value
+    if (isPct(L.mode) && !isPct(mode)) value = Math.round(L.value * rev)
+    else if (!isPct(L.mode) && isPct(mode)) value = rev ? L.value / rev : 0
+    setLine(line, unit, { ...L, mode, value })
+  }
+  const rows = INPUT_ROWS.filter((r) => !r.id.startsWith('dau_tu.') && !r.id.startsWith('tra_no.'))
+    // dòng của bếp tổng không hiện ở cửa hàng
+    .filter((r) => !(STORES.includes(unit) && r.group === 'bep'))
+    .filter((r) => all || (base && Math.round(val(base, r.id, unit))) || Math.round(val(res.month, r.id, unit)) || draft.lines[key(r.id, unit)])
+  async function save() {
+    setBusy(true)
+    try { await onSave(draft); onClose() } finally { setBusy(false) }
+  }
+  return (
+    <Modal title="Sửa chi phí" onClose={onClose} wide>
+      <div className="stack">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="chip-row">{UNITS.map((u) => <button key={u} className={`chip ${unit === u ? 'on' : ''}`} onClick={() => setUnit(u)}>{UNIT_LABEL[u]}</button>)}</div>
+          <label className="mem-caption"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Hiện cả khoản trống</label>
+        </div>
         <div className="table-wrap">
-          <table className="tbl keep">
-            <thead><tr><th>Khoản mục</th><th className="num">Thực tế</th><th className="num">% doanh thu</th><th className="num">Dự tính</th><th className="num">Chênh lệch</th></tr></thead>
+          <table className="tbl keep hc pnl-drv">
+            <thead><tr><th>Khoản</th><th>Tháng trước</th><th>Cách tính</th><th>Số dùng</th><th /></tr></thead>
             <tbody>
-              {lines.map((l) => {
-                const diff = l.actual - l.plan
-                const isCost = !['Doanh thu', 'Lãi gộp', 'Lợi nhuận'].includes(l.label)
-                const good = isCost ? diff <= 0 : diff >= 0
+              {rows.map((row) => {
+                const L = lineOf(row.id, unit, base, live, draft)
+                const modes = (Object.keys(MODE_LABEL) as Mode[]).filter((m) => (m !== 'foodcost' || row.id === 'nvl') && (!isPct(m) || rev > 0 || isPct(L.mode)))
                 return (
-                  <tr key={l.label} className={l.kind === 'total' ? 'total' : ''}>
-                    <td>{l.label}</td>
-                    <td className="num">{money(l.actual)}</td>
-                    <td className="num">{cur.revenue > 0 ? pct(l.actual / cur.revenue) : '—'}</td>
-                    <td className="num">{money(l.plan)}</td>
-                    <td className={`num ${Math.round(diff) === 0 ? '' : good ? 'pos' : 'neg'}`}>{diff > 0 ? '+' : ''}{money(diff)}</td>
+                  <tr key={row.id}>
+                    <td className="nowrap">{row.label}</td>
+                    <td className="num">{fmt(base ? val(base, row.id, unit) : 0)}</td>
+                    <td>
+                      <select className="input" value={L.mode} onChange={(e) => changeMode(row.id, L, e.target.value as Mode)}>
+                        {modes.map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
+                      </select>
+                    </td>
+                    <td className="num" style={{ minWidth: 140 }}>
+                      {isPct(L.mode)
+                        ? <PctInput value={L.value} onChange={(x) => setLine(row.id, unit, { ...L, value: x })} />
+                        : <MoneyInput value={Math.round(L.value)} onChange={(x) => setLine(row.id, unit, { ...L, value: x })} />}
+                    </td>
+                    <td>{L.custom && <button className="mem-btn mem-btn-sm" onClick={() => setLine(row.id, unit, null)}>Bỏ sửa</button>}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
         </div>
-        <div className="mem-caption">
-          {cur.revenueFromSales ? 'Doanh thu lấy từ báo cáo bán hàng (iPOS) đã nhập.' : 'Chưa có báo cáo bán hàng, doanh thu đang lấy từ các khoản “Thu từ bán hàng” trong sổ thu chi.'}{' '}
-          Dự tính: doanh thu = trung bình 3 tháng trước, giá vốn = {pct(f.cogsPct)} doanh thu, các khoản còn lại theo mục Dự tính. Khoảng ngày không trọn tháng thì dự tính được quy theo số ngày.
+        <div className="row" style={{ alignItems: 'center' }}>
+          <span className="mem-caption">Cửa hàng đóng cửa:</span>
+          {STORES.map((u) => <button key={u} className={`chip ${draft.closed.includes(u) ? 'on' : ''}`} onClick={() => setDraft((d) => ({ ...d, closed: d.closed.includes(u) ? d.closed.filter((x) => x !== u) : [...d.closed, u] }))}>{UNIT_LABEL[u]}</button>)}
+        </div>
+        <div className="mem-caption">% tính trên doanh thu gồm thuế cả tháng của {UNIT_LABEL[unit]}{rev ? ` (${money(rev)})` : ''}; đổi cách tính thì số tự quy đổi.</div>
+        <div className="row" style={{ justifyContent: 'flex-end', alignItems: 'center' }}>
+          <div className="row">
+            <button className="mem-btn" onClick={onClose}>Huỷ</button>
+            <button className="mem-btn mem-btn-primary" disabled={!changed || busy} onClick={() => void save()}>Lưu</button>
+          </div>
         </div>
       </div>
+    </Modal>
+  )
+}
 
-      <div className="mem-card stack">
-        <div className="section-title">Chi tiết các khoản chi</div>
-        {detail.length === 0 ? <div className="mem-caption">Khoảng ngày này chưa có khoản chi.</div> : (
-          <div className="table-wrap">
-            <table className="tbl keep">
-              <thead><tr><th>Danh mục</th><th className="num">Thực tế</th><th className="num">Dự tính</th></tr></thead>
-              <tbody>{detail.map((r) => <tr key={r.id}><td>{r.name}</td><td className="num">{num(r.actual)}</td><td className="num">{r.plan === undefined ? '—' : num(r.plan)}</td></tr>)}</tbody>
-            </table>
-          </div>
-        )}
-      </div>
+function PctInput({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const [txt, setTxt] = useState((value * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 }))
+  useEffect(() => { setTxt((value * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })) }, [value])
+  return (
+    <div className="pnl-pct-in">
+      <input className="input" inputMode="decimal" value={txt} onChange={(e) => setTxt(e.target.value)}
+        onBlur={() => { const n = Number(txt.replace(/\./g, '').replace(',', '.')); if (Number.isFinite(n)) onChange(n / 100) }} />
+      <span>%</span>
     </div>
   )
+}
+
+/* ============================== CHỐT THÁNG ============================== */
+function LockModal({ period, month, source, onClose, onSaved }: { period: string; month: Values; source: string; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const v = computeTotals(month)
+  async function save() {
+    setBusy(true)
+    try {
+      const where = await saveDoc<ActualData>({ period, kind: 'actual', status: 'locked', data: { values: month, title: `P&L ${mLabel(period)}`, importedAt: new Date().toISOString() }, source })
+      toast(where === 'db' ? `Đã chốt P&L ${mLabel(period)}.` : `Đã lưu P&L ${mLabel(period)} trong trình duyệt này.`)
+      onSaved()
+    } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={`Chốt P&L ${mLabel(period)}`} onClose={onClose}>
+      <div className="stack">
+        <div>Doanh thu gồm thuế <b>{money(total(v, 'net'))}</b> · Lãi/lỗ <b className={tone(total(v, 'lai_lo'))}>{money(total(v, 'lai_lo'))}</b></div>
+        <div className="mem-caption">Số cả tháng đang hiện trên bảng sẽ thành P&L chính thức của {mLabel(period)} và làm định phí cho {mLabel(shiftMonth(period, 1))}. Trước khi chốt, nhập số thật (lương, giá vốn kiểm kho, hoá đơn điện nước…) ở “Sửa chi phí”. Đã chốt thì không sửa trên web được.</div>
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button className="mem-btn" onClick={onClose}>Huỷ</button>
+          <button className="mem-btn mem-btn-primary" disabled={busy} onClick={() => void save()}>Chốt</button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+async function exportMatrix(v: Values, units: Unit[], name: string) {
+  const heads = ['Hạng mục', 'Toàn công ty', ...units.map((u) => UNIT_LABEL[u])]
+  const rows = ROWS.filter((r) => r.kind !== 'info').map((r) => [r.label, Math.round(total(v, r.id)), ...units.map((u) => Math.round(val(v, r.id, u)))])
+  await exportXlsx(name, heads, rows)
 }
