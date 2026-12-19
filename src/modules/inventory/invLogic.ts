@@ -323,12 +323,12 @@ export interface DailyRow {
   unit: string
   base: number | null // giá lần nhập cuối trước tháng
   days: Map<number, DayBuy> // ngày trong tháng (1–31)
-  last: number // giá lần nhập cuối trong tháng
+  last: number | null // giá lần nhập cuối tính đến hết tháng
   pct: number | null // cuối tháng so đầu tháng
 }
 
 /** Giá nhập theo từng ngày của tháng ym ('YYYY-MM'), mỗi mặt hàng có nhập trong tháng là một dòng */
-export function dailyPrices(lines: PurchaseLine[], ym: string): DailyRow[] {
+export function dailyPrices(lines: PurchaseLine[], ym: string, all = false): DailyRow[] {
   const byItem = new Map<string, { name: string; unit: string; byDay: Map<string, { amt: number; qty: number; sup: Set<string> }> }>()
   for (const l of lines) {
     if (!l.main_qty || l.main_price == null || Number(l.main_price) <= 0) continue
@@ -343,9 +343,9 @@ export function dailyPrices(lines: PurchaseLine[], ym: string): DailyRow[] {
   }
   const out: DailyRow[] = []
   for (const [item_id, it] of byItem) {
-    const sorted = [...it.byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    const sorted = [...it.byDay.entries()].filter(([d]) => d.slice(0, 7) <= ym).sort((a, b) => a[0].localeCompare(b[0]))
     const inMonth = sorted.filter(([d]) => d.startsWith(ym))
-    if (!inMonth.length) continue
+    if (!inMonth.length && (!all || !sorted.length)) continue
     const before = sorted.filter(([d]) => d < ym + '-01')
     const base = before.length ? before[before.length - 1][1].amt / before[before.length - 1][1].qty : null
     let prev = base
@@ -355,8 +355,40 @@ export function dailyPrices(lines: PurchaseLine[], ym: string): DailyRow[] {
       days.set(Number(d.slice(8, 10)), { price, qty: b.qty, suppliers: [...b.sup], pct: prev ? price / prev - 1 : null })
       prev = price
     }
-    const last = prev!
-    out.push({ item_id, item_name: it.name, unit: it.unit, base, days, last, pct: base ? last / base - 1 : null })
+    const last = prev
+    out.push({ item_id, item_name: it.name, unit: it.unit, base, days, last, pct: base && last && inMonth.length ? last / base - 1 : null })
   }
   return out
+}
+
+/**
+ * Nhóm hàng hoá chi tiết theo tên (Inventory không có cấp này): NVL chia gia vị, rau củ, thịt trứng…;
+ * vật tư tiêu hao chia ly, hộp, túi… Thứ tự trong mảng là thứ tự hiện.
+ */
+const SUB_RULES: Record<string, [string, RegExp][]> = {
+  nvl: [
+    ['Hàng bán sẵn, thành phẩm nhập', /chả (cốm|mỡ|siêu)|chà bông|^hành phi|hành phi \d+ ?g|nem (giòn|xù|chua)|bánh mì|bánh giò|xôi (cốm|trắng|vàng)|khô bò|kẹo|muối tây ninh|tào phớ|sữa đậu nành nhập|xoài lắc|chè thanh sen|dừa thanh sen|^btp tương/i],
+    ['Đồ uống, quầy nước', /trà|cà phê|syrup|sinh tố|sữa|đá viên|coca|pepsi|7up|sting|nước dừa|nước cốt mận|sấu|atiso|me chua|nha đam|mứt|tinh dầu|dầu chuối|đào ngâm|vải lon|mơ ngâm|hạt nổ|cốt dừa|dừa khô|vani|màu unicorn/i],
+    ['Gia vị, nước chấm', /bột (ngọt|canh|nghệ|điều|tỏi|ngũ vị)|ngũ vị|hạt nêm|tiêu|muối|đường|mật ong|dầu|bơ tường an|nước mắm|nước màu|giấm|tương|chí chương|gia vị|hương thịt|enzyme|giòn dai|nhũ hoá|đạm đậu nành|xylose|biến tính|nước vôi|tỏi hạt sấy|muỗi đỏ/i],
+    ['Thịt, trứng', /thịt|heo|ba rọi|nạc|sườn|gà|trứng|xương/i],
+    ['Gạo, đậu, bột, đồ khô', /gạo|nếp|đậu (xanh|phộng|nành)|bột|miến|nấm|phù trúc|hạt điều|mè|vỏ bánh|bánh tráng|phô mai/i],
+    ['Rau củ quả, trái cây', /hành|tỏi|sả|gừng|ớt|cà chua|khoai|cà rốt|dưa leo|đu đủ|củ|bắp|lá (dứa|sen|chuối)|chanh|nho|cam|xoài|mận|bông sen|dừa tươi|hạt sen|cốm tươi|rau/i],
+  ],
+  vtth: [
+    ['Khác', /đá gel|lưỡi lam|cồn|gas|nhang|dao |cây lau|xịt/i],
+    ['Đồng phục, bảo hộ', /áo|tạp dề|nón|khẩu trang|dây thun buộc/i],
+    ['Muỗng, đũa, khăn giấy', /muỗng|đũa|tăm|khăn giấy|giấy rút|que xiên/i],
+    ['Hộp, hũ, khay', /hộp|hũ|hủ|khay|chai|phễu|thùng xốp/i],
+    ['Ly, nắp, ống hút', /^(ly|nắp)|ống hút|cup holder|lót ly/i],
+    ['Túi, màng bọc, giấy gói', /túi|bao|màng|mảng|giấy nến|giấy chống/i],
+  ],
+}
+/** Thứ tự các nhóm chi tiết của một nhóm lớn (cuối cùng là "Khác") */
+export const subgroupOrder = (group: string) => [...(SUB_RULES[group] ?? []).map((r) => r[0]).filter((x) => x !== 'Khác'), 'Khác']
+/** Nhóm chi tiết của một mặt hàng; null nếu nhóm lớn không chia nhỏ */
+export function subgroupOf(group: string, name: string): string | null {
+  const rules = SUB_RULES[group]
+  if (!rules) return null
+  for (const [label, re] of rules) if (re.test(name)) return label
+  return 'Khác'
 }

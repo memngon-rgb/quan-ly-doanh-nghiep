@@ -4,7 +4,7 @@ import { num, pct, vnDate } from '../../core/format'
 import { IconDownload } from '../../core/icons'
 import { Empty, ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
 import { DAY, dt, lastSync, loadCosts, loadItemClasses, loadPurchases, loadRecipes, prevMonthOf } from './invData'
-import { ALERT_PCT, ITEM_GROUPS, WAREHOUSES, batchesOf, costTable, dailyPrices, dishImpacts, impactOf, itemGroup, nvlSubgroup, priceChanges, vnDay, type CostLine, type DailyRow, type ItemGroup, type PriceChange } from './invLogic'
+import { ALERT_PCT, ITEM_GROUPS, WAREHOUSES, batchesOf, costTable, dailyPrices, dishImpacts, impactOf, itemGroup, priceChanges, subgroupOf, subgroupOrder, vnDay, type CostLine, type DailyRow, type ItemGroup, type PriceChange } from './invLogic'
 import { RecipeTable, makeCostLookup } from './RecipeView'
 
 async function load() {
@@ -36,6 +36,9 @@ export default function GiaNvl() {
   const [open, setOpen] = useState<string | null>(null)
   const [view, setView] = useState<'ngay' | 'von'>('ngay')
   const [ymSel, setYm] = useState<string | null>(null)
+  const [onlyBought, setOnlyBought] = useState(false)
+  const [openSubs, setOpenSubs] = useState<Set<string>>(new Set())
+  const toggleSub = (sg: string) => setOpenSubs((o) => { const n = new Set(o); if (n.has(sg)) n.delete(sg); else n.add(sg); return n })
 
   const data = d.data
   const month = data?.month ?? ''
@@ -61,7 +64,7 @@ export default function GiaNvl() {
     return out
   }, [cost, changes, data])
   const counts = useMemo(() => { const m = new Map<string, number>(); for (const i of items) m.set(i.group, (m.get(i.group) ?? 0) + 1); return m }, [items])
-  const buys = kind !== 'btp'
+  const buys = true
   const match = (s: string) => !q || s.toLowerCase().includes(q.trim().toLowerCase())
   const recent = (iso: string) => Date.now() - +new Date(iso) < 60 * DAY
 
@@ -71,26 +74,35 @@ export default function GiaNvl() {
     .filter(({ ch }) => !onlyUp || (ch?.pct != null && ch.pct >= ALERT_PCT && recent(ch.last.date)))
     .sort((a, b) => onlyUp ? (b.ch?.pct ?? 0) - (a.ch?.pct ?? 0) : (b.ch?.last.date ?? '').localeCompare(a.ch?.last.date ?? '') || a.c.item_name.localeCompare(b.c.item_name, 'vi'))
   const gv = (c: CostLine) => c.byWh.KBTT ?? c.avg
+  // nhóm hàng hoá chi tiết (gia vị, rau củ, thịt trứng…; ly, hộp, túi…) để chia bảng thành từng khúc
+  const subRank = (name: string) => { const sg = subgroupOf(kind, name); return sg ? subgroupOrder(kind).indexOf(sg) : 0 }
+  if (!onlyUp) rows.sort((a, b) => subRank(a.c.item_name) - subRank(b.c.item_name) || a.c.item_name.localeCompare(b.c.item_name, 'vi'))
 
   // bảng giá nhập theo ngày: đủ các ngày của tháng, ngày nào nhập thì ghi giá và mức tăng/giảm so lần nhập trước
   const months = useMemo(() => [...new Set((data?.lines ?? []).map((l) => vnDay(l.gr_date).slice(0, 7)))].sort(), [data])
   const ym = ymSel ?? (months.includes(month.slice(0, 7)) ? month.slice(0, 7) : months[months.length - 1] ?? '')
   const itemById = useMemo(() => new Map(items.map((i) => [i.item_id, i])), [items])
-  const daily = useMemo(() => (data && ym ? dailyPrices(data.lines, ym) : []), [data, ym])
-  const dayCounts = useMemo(() => { const m = new Map<string, number>(); for (const r of daily) { const g = itemById.get(r.item_id)?.group; if (g) m.set(g, (m.get(g) ?? 0) + 1) } return m }, [daily, itemById])
-  const byDay = buys && view === 'ngay'
-  const dayRows: DailyRow[] = daily
-    .filter((r) => itemById.get(r.item_id)?.group === kind && match(r.item_name + ' ' + r.item_id))
+  const daily = useMemo(() => new Map((data && ym ? dailyPrices(data.lines, ym, true) : []).map((r) => [r.item_id, r])), [data, ym])
+  const byDay = view === 'ngay'
+  // mọi mặt hàng của nhóm đều hiện; hàng không nhập trong tháng để trống các ngày, đầu tháng là giá lần nhập gần nhất
+  const dayRows: DailyRow[] = items
+    .filter((c) => c.group === kind && match(c.item_name + ' ' + c.item_id))
+    .map((c) => daily.get(c.item_id) ?? { item_id: c.item_id, item_name: c.item_name, unit: c.unit, base: null, days: new Map(), last: null, pct: null })
+    .filter((r) => !onlyBought || r.days.size > 0)
     .filter((r) => !onlyUp || (r.pct != null && r.pct >= ALERT_PCT))
-    .sort((a, b) => (onlyUp ? (b.pct ?? 0) - (a.pct ?? 0) : 0) || (nvlSubgroup(itemById.get(a.item_id)?.cls ?? null) ?? '').localeCompare(nvlSubgroup(itemById.get(b.item_id)?.cls ?? null) ?? '', 'vi') || a.item_name.localeCompare(b.item_name, 'vi'))
+    .sort((a, b) => (onlyUp ? (b.pct ?? 0) - (a.pct ?? 0) : 0) || subRank(a.item_name) - subRank(b.item_name) || a.item_name.localeCompare(b.item_name, 'vi'))
+  const boughtCount = dayRows.filter((r) => r.days.size > 0).length
   const nDays = ym ? new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate() : 0
   const dayList = Array.from({ length: nDays }, (_, i) => i + 1)
   const todayYm = new Date().toISOString().slice(0, 7)
   const todayD = new Date().getDate()
   const wd = (d: number) => { const w = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, d).getDay(); return w === 0 ? 'CN' : 'T' + (w + 1) }
   const monthIdx = months.indexOf(ym)
-  const shownCounts = byDay ? dayCounts : counts
-  const sticky = { position: 'sticky' as const, left: 0, background: '#fff', zIndex: 1 }
+  const shownCounts = counts
+  // ba cột đầu (STT, mã hàng, tên) đứng yên khi kéo ngang trên máy tính; điện thoại thì cuộn cả bảng
+  const wide = typeof window !== 'undefined' && window.innerWidth >= 760
+  const stick = (left: number, w?: number) => (wide ? { position: 'sticky' as const, left, background: '#fff', zIndex: 1, ...(w ? { width: w, minWidth: w, maxWidth: w } : {}) } : {})
+  const ellip = { whiteSpace: 'nowrap' as const, overflow: 'hidden', textOverflow: 'ellipsis' }
   const signed = (p: number) => (Math.abs(p) < 0.0005 ? '0%' : (p > 0 ? '+' : '') + pct(p))
   const kindName = kind === 'btp' ? 'Bán thành phẩm' : ITEM_GROUPS.find((g) => g.id === kind)!.name
   const ml = month ? `T${Number(month.slice(5, 7))}` : ''
@@ -139,14 +151,33 @@ export default function GiaNvl() {
     )
   }
 
+  // dòng tiêu đề nhóm hàng hoá chi tiết, chèn trước mặt hàng đầu tiên của mỗi nhóm
+  // dòng tiêu đề nhóm hàng hoá chi tiết, bấm để sổ xuống / thu gọn
+  const expandAll = !!q.trim() || onlyUp
+  function headRow(sg: string | null, prevSg: string | null | undefined, cols: number, count: number, extra: string) {
+    if (!sg || prevSg === sg) return null
+    const on = expandAll || openSubs.has(sg)
+    return (
+      <tr key={'h-' + sg} onClick={() => !expandAll && toggleSub(sg)} style={{ cursor: expandAll ? undefined : 'pointer', background: '#f6f8f5' }}>
+        <td colSpan={cols} style={{ padding: '10px 10px' }}>
+          <span style={{ position: 'sticky', left: 10 }}>
+            <span aria-hidden style={{ display: 'inline-block', width: 16, color: 'var(--mem-muted)' }}>{on ? '▾' : '▸'}</span>
+            <b>{sg}</b> <span className="mem-caption">· {count} mặt hàng{extra}</span>
+          </span>
+        </td>
+      </tr>
+    )
+  }
+  const countSub = (names: string[]) => { const m = new Map<string, number>(); for (const n of names) { const sg = subgroupOf(kind, n); if (sg) m.set(sg, (m.get(sg) ?? 0) + 1) } return m }
+
   async function exportFile() {
     if (byDay) {
-      await exportXlsx(`gia-nhap-theo-ngay-${kind}-${ym}`, ['Mã', 'Tên', 'ĐVT', 'Đầu tháng', ...dayList.map((d) => String(d).padStart(2, '0')), 'Cuối tháng', 'Tăng/giảm cả tháng'],
-        dayRows.map((r) => [r.item_id, r.item_name, r.unit, r.base ?? '', ...dayList.map((d) => r.days.get(d)?.price ?? ''), r.last, r.pct ?? '']))
+      await exportXlsx(`gia-nhap-theo-ngay-${kind}-${ym}`, ['Mã hàng', 'Tên', 'Nhóm', 'ĐVT', 'Đầu tháng', ...dayList.map((d) => String(d).padStart(2, '0')), 'Cuối tháng', 'Tăng/giảm cả tháng'],
+        dayRows.map((r) => [r.item_id, r.item_name, subgroupOf(kind, r.item_name) ?? '', r.unit, r.base ?? '', ...dayList.map((d) => r.days.get(d)?.price ?? ''), r.last ?? '', r.pct ?? '']))
       return
     }
-    await exportXlsx(`gia-${kind}-${month}`, ['Mã', 'Tên', 'ĐVT', 'Giá nhập cuối', 'Ngày nhập', 'Tăng/giảm so đợt trước', 'NCC', `Giá vốn ${pl}`, `Giá vốn ${ml}`, 'Tăng/giảm giá vốn'],
-      rows.map(({ c, ch }) => [c.item_id, c.item_name, c.unit, ch?.last.price ?? '', ch ? vnDate(ch.last.date.slice(0, 10)) : '', ch?.pct ?? '', ch?.last.supplier ?? '', c.prevByWh.KBTT ?? c.prevAvg ?? '', gv(c) ?? '', c.pct ?? '']))
+    await exportXlsx(`gia-${kind}-${month}`, ['Mã hàng', 'Tên', 'Nhóm', 'ĐVT', 'Giá nhập cuối', 'Ngày nhập', 'Tăng/giảm so đợt trước', 'NCC', `Giá vốn ${pl}`, `Giá vốn ${ml}`, 'Tăng/giảm giá vốn'],
+      rows.map(({ c, ch }) => [c.item_id, c.item_name, subgroupOf(kind, c.item_name) ?? '', c.unit, ch?.last.price ?? '', ch ? vnDate(ch.last.date.slice(0, 10)) : '', ch?.pct ?? '', ch?.last.supplier ?? '', c.prevByWh.KBTT ?? c.prevAvg ?? '', gv(c) ?? '', c.pct ?? '']))
   }
 
   return (
@@ -161,7 +192,7 @@ export default function GiaNvl() {
       ) : (
         <div className="mem-card stack">
           <div className="mem-caption">Inventory tính giá vốn {dt(data.run.cost_run_at)} · cập nhật lên workspace {dt(data.run.ran_at)}</div>
-          {buys && (
+          {(
             <div className="row">
               <div className="seg" role="tablist" aria-label="Cách xem">
                 <button className={view === 'ngay' ? 'on' : ''} onClick={() => { setView('ngay'); setOpen(null) }}>Giá nhập theo ngày</button>
@@ -182,20 +213,29 @@ export default function GiaNvl() {
                 <button key={g.id} className={kind === g.id ? 'on' : ''} style={{ whiteSpace: 'nowrap' }} onClick={() => { setKind(g.id); setOpen(null) }}>{g.name} <span className="mem-caption">{shownCounts.get(g.id) ?? 0}</span></button>
               ))}
             </div>
-            {buys && (
+            {byDay && (
+              <label className="row" style={{ gap: 6, fontSize: 13 }}>
+                <input type="checkbox" checked={onlyBought} onChange={(e) => setOnlyBought(e.target.checked)} /> Chỉ hàng có nhập trong tháng ({boughtCount})
+              </label>
+            )}
+            {(
               <label className="row" style={{ gap: 6, fontSize: 13 }}>
                 <input type="checkbox" checked={onlyUp} onChange={(e) => setOnlyUp(e.target.checked)} /> Chỉ hàng tăng giá ≥ {pct(ALERT_PCT)} {byDay ? 'trong tháng' : '(60 ngày)'}
               </label>
             )}
+            {subgroupOf(kind, '') != null && !expandAll && (() => {
+              const all = subgroupOrder(kind).every((sg) => openSubs.has(sg))
+              return <button className="mem-btn" onClick={() => setOpenSubs(all ? new Set() : new Set(subgroupOrder(kind)))}>{all ? 'Thu gọn hết' : 'Mở hết các nhóm'}</button>
+            })()}
             <input className="input" style={{ width: 200 }} placeholder="Tìm tên hoặc mã" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm" />
           </div>
 
-          {byDay ? (dayRows.length === 0 ? <Empty title={onlyUp ? 'Không có mặt hàng nào tăng giá đáng kể trong tháng' : 'Tháng này không có phiếu nhập nào của nhóm này'} /> : (
+          {byDay ? (dayRows.length === 0 ? <Empty title={onlyUp ? 'Không có mặt hàng nào tăng giá đáng kể trong tháng' : 'Không có mặt hàng nào'} /> : (
             <div style={{ overflowX: 'auto' }}>
               <table className="tbl keep" style={{ width: 'auto' }}>
                 <thead>
                   <tr>
-                    <th style={{ ...th, ...sticky }}>{kindName}</th><th style={th}>ĐVT</th><th style={th}>Đầu tháng</th>
+                    <th style={{ ...th, ...stick(0, 40) }}>STT</th><th style={{ ...th, ...stick(40, 110) }}>Mã hàng</th><th style={{ ...th, ...stick(150) }}>{kindName}</th><th style={th}>ĐVT</th><th style={th}>Đầu tháng</th>
                     {dayList.map((d) => {
                       const future = ym === todayYm && d > todayD
                       return <th key={d} style={{ ...th, padding: '6px 4px', minWidth: 52, opacity: future ? 0.45 : 1 }}><div>{String(d).padStart(2, '0')}</div><div style={{ fontWeight: 600 }}>{wd(d)}</div></th>
@@ -204,12 +244,26 @@ export default function GiaNvl() {
                   </tr>
                 </thead>
                 <tbody>
-                  {dayRows.slice(0, 400).map((r) => {
+                  {(() => {
+                    const subCount = countSub(dayRows.map((x) => x.item_name))
+                    const subBought = countSub(dayRows.filter((x) => x.days.size).map((x) => x.item_name))
+                    const subUp = countSub(dayRows.filter((x) => x.pct != null && x.pct >= ALERT_PCT).map((x) => x.item_name))
+                    let n = 0
+                    return dayRows.slice(0, 600).map((r, i, arr) => {
                     const c = itemById.get(r.item_id)!
                     const isOpen = open === r.item_id
+                    const sg = subgroupOf(kind, r.item_name)
+                    const prevSg = i ? subgroupOf(kind, arr[i - 1].item_name) : undefined
+                    if (sg !== prevSg) n = 0
+                    n++
+                    const shown = !sg || expandAll || openSubs.has(sg)
+                    const up = subUp.get(sg ?? '') ?? 0
                     return [
-                      <tr key={r.item_id} onClick={() => setOpen(isOpen ? null : r.item_id)} style={{ cursor: 'pointer' }}>
-                        <td style={{ ...sticky, whiteSpace: 'nowrap', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.item_name}>{r.item_name}</td>
+                      headRow(sg, prevSg, nDays + 7, subCount.get(sg ?? '') ?? 0, ` · ${subBought.get(sg ?? '') ?? 0} có nhập trong tháng${up ? ` · ${up} tăng giá ≥ ${pct(ALERT_PCT)}` : ''}`),
+                      shown && <tr key={r.item_id} onClick={() => setOpen(isOpen ? null : r.item_id)} style={{ cursor: 'pointer' }}>
+                        <td className="num mem-caption" style={stick(0, 40)}>{n}</td>
+                        <td className="mem-caption" style={{ ...stick(40, 110), ...ellip }} title={r.item_id}>{r.item_id}</td>
+                        <td style={{ ...stick(150), ...ellip, maxWidth: 260 }} title={r.item_name}>{r.item_name}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>{r.unit}</td>
                         <td className="num">{price(r.base)}</td>
                         {dayList.map((d) => {
@@ -225,9 +279,9 @@ export default function GiaNvl() {
                         <td className="num"><b>{price(r.last)}</b></td>
                         {pctCell(r.pct)}
                       </tr>,
-                      isOpen && detailRow(c, changes.get(r.item_id) ?? null, nDays + 5),
+                      shown && isOpen && detailRow(c, changes.get(r.item_id) ?? null, nDays + 7),
                     ]
-                  })}
+                  }) })()}
                 </tbody>
               </table>
             </div>
@@ -236,7 +290,7 @@ export default function GiaNvl() {
               <table className="tbl keep">
                 <thead>
                   <tr>
-                    <th style={th} rowSpan={2}>{kindName}</th>{kind === 'nvl' ? <th style={th} rowSpan={2}>Nhóm</th> : null}<th style={th} rowSpan={2}>ĐVT</th>
+                    <th style={th} rowSpan={2}>STT</th><th style={th} rowSpan={2}>Mã hàng</th><th style={th} rowSpan={2}>{kindName}</th><th style={th} rowSpan={2}>ĐVT</th>
                     {buys && <th style={th} colSpan={3}>Giá nhập</th>}
                     <th style={th} colSpan={3}>Giá vốn</th>
                     {buys && <th style={th} rowSpan={2}>Nhà cung cấp</th>}
@@ -247,13 +301,23 @@ export default function GiaNvl() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.slice(0, 400).map(({ c, ch }) => {
+                  {(() => {
+                    const subCount = countSub(rows.map((x) => x.c.item_name))
+                    let n = 0
+                    return rows.slice(0, 600).map(({ c, ch }, i, arr) => {
                     const isOpen = open === c.item_id
-                    const cols = (buys ? 9 : 5) + (kind === 'nvl' ? 1 : 0)
+                    const cols = 12
+                    const sg = onlyUp ? null : subgroupOf(kind, c.item_name)
+                    const prevSg = i ? (onlyUp ? null : subgroupOf(kind, arr[i - 1].c.item_name)) : undefined
+                    if (sg !== prevSg) n = 0
+                    n++
+                    const shown = !sg || expandAll || openSubs.has(sg)
                     return [
-                      <tr key={c.item_id} onClick={() => setOpen(isOpen ? null : c.item_id)} style={{ cursor: 'pointer' }}>
+                      headRow(sg, prevSg, cols, subCount.get(sg ?? '') ?? 0, ''),
+                      shown && <tr key={c.item_id} onClick={() => setOpen(isOpen ? null : c.item_id)} style={{ cursor: 'pointer' }}>
+                        <td className="num mem-caption">{n}</td>
+                        <td className="mem-caption" style={{ whiteSpace: 'nowrap' }}>{c.item_id}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>{c.item_name}</td>
-                        {kind === 'nvl' ? <td className="mem-caption" style={{ whiteSpace: 'nowrap' }}>{nvlSubgroup(c.cls) || '—'}</td> : null}
                         <td>{c.unit}</td>
                         {buys && <>
                           <td className="num"><b>{price(ch?.last.price)}</b></td>
@@ -265,15 +329,15 @@ export default function GiaNvl() {
                         {pctCell(c.pct)}
                         {buys && <td title={ch?.last.supplier} style={{ whiteSpace: 'nowrap', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}>{ch?.last.supplier || '—'}</td>}
                       </tr>,
-                      isOpen && detailRow(c, ch, cols),
+                      shown && isOpen && detailRow(c, ch, cols),
                     ]
-                  })}
+                  }) })()}
                 </tbody>
               </table>
             </div>
           )}
           {byDay ? (
-            <div className="mem-caption">Mỗi ô là giá nhập chưa VAT trong ngày (nhiều phiếu thì lấy bình quân theo lượng), dòng dưới là mức tăng/giảm so lần nhập trước (không ghi gì là giá giữ nguyên). Đầu tháng là giá lần nhập cuối trước tháng này. Rê chuột lên ô để xem nhà cung cấp và số lượng; bấm một dòng để xem món bị ảnh hưởng.</div>
+            <div className="mem-caption">Mỗi ô là giá nhập chưa VAT trong ngày (nhiều phiếu thì lấy bình quân theo lượng), dòng dưới là mức tăng/giảm so lần nhập trước (không ghi gì là giá giữ nguyên). Hàng không nhập trong tháng để trống các ngày. Đầu tháng là giá lần nhập cuối trước tháng này. Rê chuột lên ô để xem nhà cung cấp và số lượng; bấm một dòng để xem món bị ảnh hưởng.</div>
           ) : <div className="mem-caption">Giá nhập chưa VAT, gộp theo phiếu. Giá vốn là giá Inventory tính cho kho Bếp TT (không có thì bình quân các kho).</div>}
         </div>
       )}
