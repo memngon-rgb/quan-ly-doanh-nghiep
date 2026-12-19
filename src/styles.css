@@ -422,6 +422,10 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 .ut-sum > div { text-align:right; }
 .ut-sum span { display:block; font-size:11px; color:var(--mem-muted); font-weight:700; }
 .ut-sum b { font-size:18px; font-variant-numeric:tabular-nums; }
+.ut-sum.ut-close { grid-template-columns:repeat(3,minmax(0,1fr)); padding:12px 14px; border-radius:10px; background:#f3f6f2; margin-top:0; }
+.ut-sum.ut-close b { font-size:16px; }
+@media (max-width:600px){ .ut-spacer { display:none; } }
+.ut-sum.ut-close small { display:block; font-size:11px; color:var(--mem-muted); white-space:nowrap; }
 .ut-cost { margin-top:8px; text-align:right; min-height:18px; }
 .link-btn { background:none; border:0; padding:0; color:var(--mem-action); font-weight:700; font-size:12px; cursor:pointer; text-decoration:underline; }
 .ut-tbl th { text-align:center; }
