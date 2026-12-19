@@ -202,7 +202,7 @@ export default function GiaNvl() {
           {(
             <div className="row">
               <div className="seg" role="tablist" aria-label="Cách xem">
-                <button className={view === 'ngay' ? 'on' : ''} onClick={() => { setView('ngay'); setOpen(null) }}>Giá nhập theo ngày</button>
+                <button className={view === 'ngay' ? 'on' : ''} onClick={() => { setView('ngay'); setOpen(null); if (kind === 'btp') setKind('nvl') }}>Giá nhập theo ngày</button>
                 <button className={view === 'von' ? 'on' : ''} onClick={() => { setView('von'); setOpen(null) }}>Giá vốn theo tháng</button>
               </div>
               {byDay && (
@@ -216,7 +216,7 @@ export default function GiaNvl() {
           )}
           <div className="row">
             <div className="seg" role="tablist" aria-label="Nhóm hàng" style={{ flexWrap: 'wrap' }}>
-              {[...ITEM_GROUPS.slice(0, 1), { id: 'btp' as const, name: 'Bán thành phẩm' }, ...ITEM_GROUPS.slice(1)].filter((g) => counts.get(g.id)).map((g) => (
+              {[...ITEM_GROUPS.slice(0, 1), ...(view === 'von' ? [{ id: 'btp' as const, name: 'Bán thành phẩm' }] : []), ...ITEM_GROUPS.slice(1)].filter((g) => counts.get(g.id)).map((g) => (
                 <button key={g.id} className={kind === g.id ? 'on' : ''} style={{ whiteSpace: 'nowrap' }} onClick={() => { setKind(g.id); setOpen(null) }}>{g.name} <span className="mem-caption">{shownCounts.get(g.id) ?? 0}</span></button>
               ))}
             </div>
