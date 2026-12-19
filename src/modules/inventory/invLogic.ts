@@ -280,7 +280,7 @@ export const ITEM_GROUPS: { id: ItemGroup; name: string }[] = [
   { id: 'hpvs', name: 'Hoá phẩm vệ sinh' },
   { id: 'ccdc', name: 'Công cụ dụng cụ' },
   { id: 'ts', name: 'Tài sản' },
-  { id: 'khac', name: 'Văn phòng phẩm, tiệc, khác' },
+  { id: 'khac', name: 'Văn phòng phẩm, khác' },
 ]
 /** Loại hàng Inventory → nhóm; không có loại hàng thì đoán theo đầu mã hàng */
 export function itemGroup(cls: string | null | undefined, itemId = ''): ItemGroup {
@@ -290,6 +290,8 @@ export function itemGroup(cls: string | null | undefined, itemId = ''): ItemGrou
   if (/^HPVS/.test(c)) return 'hpvs'
   if (/^CCDC/.test(c)) return 'ccdc'
   if (/^(TSCD|NOITHAT|NỘI THẤT)/.test(c)) return 'ts'
+  // loại hàng "TIỆC" trên Inventory: dụng cụ tiệc là công cụ, còn lại (NVL tiệc, bánh tiệc…) là nguyên vật liệu
+  if (/^TIỆC/.test(c)) return /^DUNGCU/i.test(itemId) ? 'ccdc' : 'nvl'
   return 'khac'
 }
 /** Nhóm nhỏ trong nguyên vật liệu, để biết NVL dùng ở đâu */
@@ -373,6 +375,7 @@ const SUB_RULES: Record<string, [string, RegExp][]> = {
     ['Thịt, trứng', /thịt|heo|ba rọi|nạc|sườn|gà|trứng|xương/i],
     ['Gạo, đậu, bột, đồ khô', /gạo|nếp|đậu (xanh|phộng|nành)|bột|miến|nấm|phù trúc|hạt điều|mè|vỏ bánh|bánh tráng|phô mai/i],
     ['Rau củ quả, trái cây', /hành|tỏi|sả|gừng|ớt|cà chua|khoai|cà rốt|dưa leo|đu đủ|củ|bắp|lá (dứa|sen|chuối)|chanh|nho|cam|xoài|mận|bông sen|dừa tươi|hạt sen|cốm tươi|rau/i],
+    ['Nguyên liệu tiệc', /tiệc|hoa tươi/i],
   ],
   vtth: [
     ['Khác', /đá gel|lưỡi lam|cồn|gas|nhang|dao |cây lau|xịt/i],
