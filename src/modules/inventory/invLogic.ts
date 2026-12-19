@@ -311,3 +311,52 @@ export function stockGroup(itemId: string, classes: Map<string, string>): ItemGr
   if (/^BTP/i.test(itemId)) return 'btp'
   return itemGroup(classes.get(itemId), itemId)
 }
+
+/** Ngày theo giờ Việt Nam (UTC+7) của một mốc giờ ISO */
+export const vnDay = (iso: string) => (/T/.test(iso) ? new Date(+new Date(iso) + 7 * 3600e3).toISOString().slice(0, 10) : iso.slice(0, 10))
+
+/** Một ngày có nhập của một mặt hàng: giá bình quân theo lượng của mọi phiếu trong ngày */
+export interface DayBuy { price: number; qty: number; suppliers: string[]; pct: number | null }
+export interface DailyRow {
+  item_id: string
+  item_name: string
+  unit: string
+  base: number | null // giá lần nhập cuối trước tháng
+  days: Map<number, DayBuy> // ngày trong tháng (1–31)
+  last: number // giá lần nhập cuối trong tháng
+  pct: number | null // cuối tháng so đầu tháng
+}
+
+/** Giá nhập theo từng ngày của tháng ym ('YYYY-MM'), mỗi mặt hàng có nhập trong tháng là một dòng */
+export function dailyPrices(lines: PurchaseLine[], ym: string): DailyRow[] {
+  const byItem = new Map<string, { name: string; unit: string; byDay: Map<string, { amt: number; qty: number; sup: Set<string> }> }>()
+  for (const l of lines) {
+    if (!l.main_qty || l.main_price == null || Number(l.main_price) <= 0) continue
+    const it = byItem.get(l.item_id) ?? { name: l.item_name ?? l.item_id, unit: l.main_unit ?? '', byDay: new Map() }
+    const day = vnDay(l.gr_date)
+    const b = it.byDay.get(day) ?? { amt: 0, qty: 0, sup: new Set<string>() }
+    b.amt += Number(l.main_price) * Number(l.main_qty)
+    b.qty += Number(l.main_qty)
+    if (l.supplier_name) b.sup.add(l.supplier_name)
+    it.byDay.set(day, b)
+    byItem.set(l.item_id, it)
+  }
+  const out: DailyRow[] = []
+  for (const [item_id, it] of byItem) {
+    const sorted = [...it.byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    const inMonth = sorted.filter(([d]) => d.startsWith(ym))
+    if (!inMonth.length) continue
+    const before = sorted.filter(([d]) => d < ym + '-01')
+    const base = before.length ? before[before.length - 1][1].amt / before[before.length - 1][1].qty : null
+    let prev = base
+    const days = new Map<number, DayBuy>()
+    for (const [d, b] of inMonth) {
+      const price = b.amt / b.qty
+      days.set(Number(d.slice(8, 10)), { price, qty: b.qty, suppliers: [...b.sup], pct: prev ? price / prev - 1 : null })
+      prev = price
+    }
+    const last = prev!
+    out.push({ item_id, item_name: it.name, unit: it.unit, base, days, last, pct: base ? last / base - 1 : null })
+  }
+  return out
+}

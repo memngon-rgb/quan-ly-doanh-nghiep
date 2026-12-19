@@ -34,7 +34,7 @@ async function load(): Promise<{ month: string; rows: Row[]; classes: Map<string
     rows.push(...((data ?? []) as Row[]))
     if ((data?.length ?? 0) < 1000) break
   }
-  return { month, rows, classes: await loadItemClasses() }
+  return { month, rows, classes: await loadItemClasses(month) }
 }
 
 const th = { textAlign: 'center' as const }

@@ -12,7 +12,7 @@ async function load() {
   const months = month ? [month, prevMonthOf(month)] : []
   if (!run) return null
   const [costs, lines, recipes, classes] = await Promise.all([
-    loadCosts(months), loadPurchases(new Date(Date.now() - 120 * DAY).toISOString()), loadRecipes(), loadItemClasses(),
+    loadCosts(months), loadPurchases(new Date(Date.now() - 120 * DAY).toISOString()), loadRecipes(), loadItemClasses(month),
   ])
   return { run, month, prev: months[1] ?? null, costs, lines, recipes, classes }
 }
