@@ -48,14 +48,15 @@ export const loadRecipes = () => selectAll<Recipe>('inv_recipes', '*')
 export const dt = (s: string | null | undefined) => (s ? new Date(s).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
 export const DAY = 86400e3
 
-/** Loại hàng Inventory của từng mặt hàng: từ phiếu nhập (mọi thời gian), bổ sung bằng cột item_class của giá vốn nếu đã chạy 0048 */
+/** Loại hàng Inventory của từng mặt hàng: danh mục hàng hoá (qua cột item_class của giá vốn, 0048), thiếu thì lấy từ phiếu nhập */
 export async function loadItemClasses(): Promise<Map<string, string>> {
   const m = new Map<string, string>()
-  const lines = await selectAll<{ item_id: string; item_class: string | null }>('inv_purchase_lines', 'item_id,item_class', (q) => q.not('item_class', 'is', null))
-  for (const l of lines) if (l.item_class) m.set(l.item_id, l.item_class)
+  // ưu tiên loại hàng trong danh mục hàng hoá (cột item_class của giá vốn), thiếu thì lấy từ phiếu nhập
   try {
     const cs = await selectAll<{ item_id: string; item_class: string | null }>('inv_cost_monthly', 'item_id,item_class', (q) => q.not('item_class', 'is', null))
-    for (const c of cs) if (c.item_class && !m.has(c.item_id)) m.set(c.item_id, c.item_class)
+    for (const c of cs) if (c.item_class) m.set(c.item_id, c.item_class)
   } catch { /* chưa có cột item_class */ }
+  const lines = await selectAll<{ item_id: string; item_class: string | null }>('inv_purchase_lines', 'item_id,item_class', (q) => q.not('item_class', 'is', null))
+  for (const l of lines) if (l.item_class && !m.has(l.item_id)) m.set(l.item_id, l.item_class)
   return m
 }

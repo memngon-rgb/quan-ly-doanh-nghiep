@@ -57,12 +57,25 @@ async function pushPurchases(name: string) {
   return { month: f.month, rows: f.rows.length, removed: stale.length }
 }
 
+let classCache: Map<string, string> | null = null
+async function itemClasses(): Promise<Map<string, string>> {
+  if (classCache) return classCache
+  classCache = new Map()
+  try {
+    const f = await file<{ rows: { item_id: string; item_class: string | null }[] }>('items.json')
+    for (const r of f.rows) if (r.item_class) classCache.set(r.item_id, r.item_class)
+  } catch { /* chưa quét danh mục hàng hoá */ }
+  return classCache
+}
+
 async function pushCost(name: string) {
   const f = await file<{ month: string; computed_at: string | null; rows: Row[] }>(name)
   const now = new Date().toISOString()
   // giữ dòng cuối nếu Inventory trả trùng (kho, mã)
+  // loại hàng lấy từ danh mục hàng hoá (items.json) nếu có
+  const cls = await itemClasses()
   const uniq = new Map<string, Row>()
-  for (const r of f.rows) uniq.set(`${r.warehouse_id}|${r.item_id}`, { ...r, month: f.month, synced_at: now })
+  for (const r of f.rows) uniq.set(`${r.warehouse_id}|${r.item_id}`, { ...r, item_class: cls.get(r.item_id as string) ?? r.item_class ?? null, month: f.month, synced_at: now })
   try {
     await upsert('inv_cost_monthly', [...uniq.values()], 'month,warehouse_id,item_id')
   } catch (e) {
@@ -98,6 +111,7 @@ async function pushRecipes() {
 export async function pushAll(opts: { alertDays?: number } = {}) {
   const { data: u } = await sb().auth.getUser()
   if (!u.user) throw new Error('Tab dev chưa đăng nhập workspace')
+  classCache = null
   const list = (await (await fetch('/__ivt-sync/list', { cache: 'no-store' })).json()) as string[]
   const manifest = list.includes('manifest.json') ? await file<{ ran_at: string; cost_run_at: string | null }>('manifest.json') : null
   const purchases = []

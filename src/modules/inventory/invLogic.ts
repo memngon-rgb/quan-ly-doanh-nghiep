@@ -280,16 +280,16 @@ export const ITEM_GROUPS: { id: ItemGroup; name: string }[] = [
   { id: 'hpvs', name: 'Hoá phẩm vệ sinh' },
   { id: 'ccdc', name: 'Công cụ dụng cụ' },
   { id: 'ts', name: 'Tài sản' },
-  { id: 'khac', name: 'Khác, chưa rõ loại' },
+  { id: 'khac', name: 'Văn phòng phẩm, tiệc, khác' },
 ]
 /** Loại hàng Inventory → nhóm; không có loại hàng thì đoán theo đầu mã hàng */
 export function itemGroup(cls: string | null | undefined, itemId = ''): ItemGroup {
   const c = (cls ?? '').toUpperCase().trim() || itemId.toUpperCase()
   if (/^(NVL|GIAVI|BTP|NGUYÊN VẬT LIỆU|BST)/.test(c)) return 'nvl'
-  if (/^VTTH/.test(c)) return 'vtth'
+  if (/^(VTTH|VẬT TƯ TIÊU HAO)/.test(c)) return 'vtth'
   if (/^HPVS/.test(c)) return 'hpvs'
   if (/^CCDC/.test(c)) return 'ccdc'
-  if (/^(TSCD|NOITHAT)/.test(c)) return 'ts'
+  if (/^(TSCD|NOITHAT|NỘI THẤT)/.test(c)) return 'ts'
   return 'khac'
 }
 /** Nhóm nhỏ trong nguyên vật liệu, để biết NVL dùng ở đâu */

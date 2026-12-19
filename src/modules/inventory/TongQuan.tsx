@@ -202,7 +202,7 @@ export default function TongQuan() {
                 </table>
               </div>
             ) : <Stock embedded />}
-            <div className="mem-caption">Tồn đầu tháng là tồn cuối tháng trước sau kiểm kê trên Inventory. Nhóm theo loại hàng trên Inventory; hàng chưa có loại (chưa từng có phiếu nhập) đoán theo mã hàng, còn lại xếp vào "Khác, chưa rõ loại".</div>
+            <div className="mem-caption">Tồn đầu tháng là tồn cuối tháng trước sau kiểm kê trên Inventory. Nhóm theo loại hàng trong danh mục hàng hoá Inventory.</div>
           </div>
         </>
       )}
