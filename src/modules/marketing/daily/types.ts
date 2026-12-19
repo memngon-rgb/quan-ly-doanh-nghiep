@@ -82,6 +82,8 @@ export interface ProductRow {
   /** TB 7 ngày của 4 tuần trước đó (D-34..D-7) / 4 */
   baseQty7: number | null; baseRevenue7: number | null
   pct7: number | null                         // (revenue7 - baseRevenue7) / baseRevenue7
+  /** So với xu hướng chung của chuỗi: (1 + pct7) / (1 + chainPct7) - 1. Dùng để xếp tăng/giảm (chuỗi giảm 20% mà món giảm 5% là món đang khỏe) */
+  rel7: number | null
   contribution7: number | null                // revenue7 - baseRevenue7
   share7: number                              // tỉ trọng doanh thu 7 ngày trong tổng bán lẻ 7 ngày
   cumShare: number                            // tỉ trọng cộng dồn khi xếp giảm dần (Pareto)
@@ -93,6 +95,8 @@ export interface ProductRow {
 export interface ProductReport {
   date: string            // ngày D thực sự dùng (có thể lùi 1 ngày nếu dữ liệu món chưa về)
   itemsLag: boolean       // true nếu dữ liệu món ngày D chưa về và đã lùi ngày
+  /** Xu hướng chung: doanh thu 7 ngày / TB 7 ngày của 4 tuần trước − 1, chỉ tính các món có nền so sánh */
+  chainPct7: number | null
   rows: ProductRow[]      // chỉ kênh bán lẻ, sắp theo revenue7 giảm dần
   top: ProductRow[]; rising: ProductRow[]; falling: ProductRow[]; weak: ProductRow[]; fresh: ProductRow[]
 }

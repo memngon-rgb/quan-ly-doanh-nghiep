@@ -619,3 +619,6 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 
 /* Bảng có tiêu đề cột canh giữa (chị muốn mọi tiêu đề cột canh giữa) */
 .tbl.hc th, .tbl.hc th.num { text-align:center; }
+
+/* Báo cáo ngày (Marketing): trên điện thoại chỉ giữ nhãn cùng thứ với ngày đang xem; thanh tab cuộn ngang */
+@media (max-width:640px){ .bars .x.minor { visibility:hidden; } .seg.scroll { max-width:100%; overflow-x:auto; } .seg.scroll button { white-space:nowrap; } }
