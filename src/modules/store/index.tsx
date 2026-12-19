@@ -1,6 +1,7 @@
-import { IconBolt, IconBox, IconCalc, IconHome, IconReceipt, IconStar, IconWallet } from '../../core/icons'
+import { IconBolt, IconCalc, IconHome, IconReceipt, IconStar, IconWallet } from '../../core/icons'
 import type { AppModule } from '../../core/types'
-import StoreSection, { StockCheck, StoreIndex } from './StoreHub'
+import { Navigate } from 'react-router-dom'
+import StoreSection, { StoreIndex } from './StoreHub'
 import StoreOverview from './Overview'
 
 const ANY = 'store.shift|store.review|store.revenue|store.close|store.cash|store.utility|store.view'
@@ -21,8 +22,6 @@ export const storeModule: AppModule = {
     { path: '/store/cash', label: 'Quỹ tiền mặt', icon: <IconWallet />, perm: CASH },
     { path: '/store/reviews', label: 'Đánh giá cửa hàng', icon: <IconStar />, perm: REVIEWS },
     { path: '/store/utilities', label: 'Điện nước', icon: <IconBolt />, perm: UTILITIES },
-    // Kiểm hàng chưa làm: tạm chỉ quản lý thấy, không đưa cho thu ngân
-    { path: '/store/stock', label: 'Kiểm hàng', icon: <IconBox />, perm: 'store.overview' },
   ],
   routes: [
     { path: '/store/overview', element: <StoreOverview />, perm: ANY },
@@ -32,6 +31,6 @@ export const storeModule: AppModule = {
     { path: '/store/cash', element: <StoreSection key="cash" section="cash" />, perm: CASH },
     { path: '/store/reviews', element: <StoreSection key="reviews" section="reviews" />, perm: REVIEWS },
     { path: '/store/utilities', element: <StoreSection key="utilities" section="utilities" />, perm: UTILITIES },
-    { path: '/store/stock', element: <StockCheck />, perm: 'store.overview' },
+    { path: '/store/stock', element: <Navigate to="/kho/kiem-hang" replace />, perm: 'store.overview' },
   ],
 }

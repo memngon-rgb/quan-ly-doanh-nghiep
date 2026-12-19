@@ -95,7 +95,7 @@ export default function InvCost() {
   return (
     <div className="stack">
       <PageHead
-        eyebrow="Tài chính"
+        eyebrow="Kho & hàng hoá"
         title="Giá vốn & giá nhập"
         sub="Lấy từ iPOS Inventory: cost món là giá vốn Inventory tính (không tính lại), giá nhập theo từng phiếu, công thức đang dùng. Cập nhật mỗi lần chạy skill cập nhật Inventory."
         right={<button className="mem-btn" onClick={() => void exportFile()} disabled={!data}><IconDownload /> Xuất Excel</button>}

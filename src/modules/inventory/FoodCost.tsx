@@ -6,7 +6,7 @@ import { money, monthLabel, num, pct, vnDate } from '../../core/format'
 import { IconDownload } from '../../core/icons'
 import { isDemo, sb } from '../../core/supabase'
 import { Empty, ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
-import { listSales } from './api'
+import { listSales } from '../finance/api'
 
 /** Một dòng của view v_daily_food_cost (ngày × chi nhánh × nguồn) */
 interface CostDay {
@@ -155,7 +155,7 @@ export default function FoodCost() {
     <div className="stack">
       <PageHead
         controls={<DateRangePicker value={range} onChange={setRange} />}
-        eyebrow="Tài chính"
+        eyebrow="Kho & hàng hoá"
         title="Food cost %"
         sub="Giá vốn nguyên vật liệu theo công thức (iPOS Inventory · báo cáo D01) nhân số lượng bán từng món (iPOS D05), chia doanh thu. Cả cost và doanh thu đều tính CHƯA VAT."
         right={<button className="mem-btn" onClick={() => void exportFile()} disabled={!rows.length}><IconDownload /> Xuất Excel</button>}

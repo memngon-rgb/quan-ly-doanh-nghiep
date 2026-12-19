@@ -100,11 +100,3 @@ export function StoreIndex() {
 }
 
 // TODO(handoff): Màn hình Kiểm hàng — mới có khung trống, chưa có form và bảng dữ liệu — xin mẫu phiếu kiểm hàng đang dùng, rồi dựng form và viết migration mới
-export function StockCheck() {
-  return (
-    <div className="stack">
-      <PageHead title="Kiểm hàng" />
-      <Empty title="Mục này chưa làm" hint="Gửi mẫu phiếu kiểm hàng đang dùng để dựng form." />
-    </div>
-  )
-}
