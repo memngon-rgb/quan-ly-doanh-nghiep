@@ -500,6 +500,9 @@ table.tbl { width:100%; border-collapse:collapse; font-size:13px; }
 @media (max-width:600px){ .cf-book td, .cf-book th { padding:8px 4px; font-size:12px; } .cf-book td.cf-st { white-space:normal; line-height:1.2; min-width:56px; } }
 .cf-hold { color:var(--mem-green); font-weight:600; }
 .cf-act { gap:6px; justify-content:flex-end; flex-wrap:nowrap; }
+.cf-hist-toggle { display:block; margin:12px 0 0; padding:4px 0; background:none; border:0; font:inherit; font-size:12.5px; color:var(--mem-muted); cursor:pointer; }
+.cf-hist-toggle:hover, .cf-hist-toggle[aria-expanded="true"] { color:var(--mem-green); }
+.cf-hist { margin-top:6px; font-size:13px; }
 .cf-hist td { white-space:nowrap; }
 @media (min-width:601px){ .cf-hist td.num { text-align:center; } }
 .cf-hist td.num { font-variant-numeric:tabular-nums; }

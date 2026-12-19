@@ -93,6 +93,7 @@ export default function CashFund() {
   const canDelete = (h: CashHandover) => isOwner || (h.status === 'counted' && canMake)
   const history = useAsync(() => (br ? listCashHistory(br, mr.from, mr.to).catch(() => [] as CashHistory[]) : Promise.resolve([])), [br, mr.from, mr.to])
   const [removing, setRemoving] = useState<CashHandover | null>(null)
+  const [showHist, setShowHist] = useState(false)
   const [reason, setReason] = useState('')
   async function removeSlip(h: CashHandover) {
     try {
@@ -225,11 +226,10 @@ export default function CashFund() {
                 })}</tbody>
               </table></div>
             )}
-          </div>
-
-          <div className="mem-card">
-            <div className="section-title">Lịch sử điều chỉnh phiếu</div>
-            {cashHistoryMissing ? <p className="mem-caption cf-warn">Chưa chạy migration 0043_cash_history.sql trên Supabase nên chưa ghi lịch sử.</p>
+            <button type="button" className="cf-hist-toggle" aria-expanded={showHist} onClick={() => setShowHist(!showHist)}>
+              {showHist ? '▾' : '▸'} Lịch sử điều chỉnh{history.data?.length ? ` (${history.data.length})` : ''}
+            </button>
+            {showHist && (cashHistoryMissing ? <p className="mem-caption cf-warn">Chưa chạy migration 0043_cash_history.sql trên Supabase nên chưa ghi lịch sử.</p>
               : !history.data?.length ? <p className="mem-caption">Tháng này chưa có điều chỉnh nào.</p> : (
               <div className="table-wrap"><table className="tbl cf-tbl cf-hist">
                 <thead><tr><th>Thời gian</th><th>Số phiếu</th><th>Thao tác</th><th>Người làm</th><th>Nội dung</th></tr></thead>
@@ -243,7 +243,7 @@ export default function CashFund() {
                   </tr>
                 ))}</tbody>
               </table></div>
-            )}
+            ))}
           </div>
 
           <div className="mem-card">
@@ -335,7 +335,7 @@ export default function CashFund() {
             <div className="field"><label htmlFor="cf-del-reason">Lý do xoá</label>
               <input id="cf-del-reason" className="input" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ví dụ: phiếu tạo thử, lập sai kỳ" />
             </div>
-            <p className="mem-caption">Phiếu xoá rồi không khôi phục được, nhưng vẫn còn trong Lịch sử điều chỉnh phiếu.</p>
+            <p className="mem-caption">Phiếu xoá rồi không khôi phục được, nhưng vẫn còn trong Lịch sử điều chỉnh.</p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button className="mem-btn" onClick={() => setRemoving(null)}>Đóng</button>
               <button className="mem-btn mem-btn-primary" disabled={!reason.trim()} onClick={() => void removeSlip(removing)}>Xoá phiếu</button>
