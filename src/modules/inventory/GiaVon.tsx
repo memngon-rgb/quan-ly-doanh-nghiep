@@ -9,8 +9,9 @@ import { isDemo, sb } from '../../core/supabase'
 import { Empty, ErrorBox, Loading, PageHead, useAsync } from '../../core/ui'
 import { listSales } from '../finance/api'
 import { FOOD_COST_GOOD, FOOD_COST_HIGH, foodCostTone } from './FoodCost'
-import { loadCosts, loadRecipes } from './invData'
-import { convFactor, recipeFor, warehouseOfBranch, type Recipe } from './invLogic'
+import { loadCosts, loadRecipes, loadSoldCodes } from './invData'
+import { WAREHOUSES, recipeFor, warehouseOfBranch, type Recipe } from './invLogic'
+import { RecipeTable, calcRecipe, makeCostLookup } from './RecipeView'
 
 interface ItemDay {
   branch_id: string
@@ -92,11 +93,12 @@ async function fallbackItems(from: string, to: string): Promise<ItemDay[]> {
 
 async function load(ym: string) {
   const cur = monthRange(ym), prev = monthRange(shiftMonth(ym, -1))
-  const [items, sales, recipes, costs] = await Promise.all([
+  const [items, sales, recipes, costs, sold] = await Promise.all([
     fetchItems(prev.from, cur.to),
     listSales('', prev.from, cur.to),
     loadRecipes().catch(() => [] as Recipe[]),
     loadCosts([cur.from, prev.from]).catch(() => []),
+    loadSoldCodes().catch(() => null),
   ])
   // tỉ lệ VAT theo chi nhánh × tháng (từ A02), để đưa doanh thu về chưa VAT
   const vat = new Map<string, { rev: number; vat: number }>()
@@ -106,7 +108,7 @@ async function load(ym: string) {
     a.rev += Number(s.revenue); a.vat += Number(s.vat ?? 0)
     vat.set(k, a)
   }
-  return { items, vat, recipes, costs, cur: cur.from, prev: prev.from }
+  return { items, vat, recipes, costs, sold, cur: cur.from, prev: prev.from }
 }
 
 interface Agg { code: string; name: string; qty: number; revenue: number; revEx: number; cost: number; noCost: boolean; d01: boolean }
@@ -131,6 +133,8 @@ export default function GiaVon() {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<'rev' | 'pct' | 'chg'>('rev')
   const [open, setOpen] = useState<string | null>(null)
+  const [view, setView] = useState<'fc' | 'mon' | 'btp'>('fc')
+  const [showOld, setShowOld] = useState(false)
   const d = useAsync(() => load(ym), [ym])
 
   const data = d.data
@@ -185,24 +189,31 @@ export default function GiaVon() {
   // chi tiết công thức của một món (giá vốn NVL trong kho của chi nhánh, tháng đang xem)
   const bName = branches.find((b) => b.id === branch)?.name
   const wh = warehouseOfBranch(bName) ?? 'X55DRP288PVX'
-  const costMap = useMemo(() => {
-    const m = new Map<string, { price: number; unit: string }>()
-    for (const c of data?.costs ?? []) if (c.month === data?.cur && c.avg_price) m.set(c.warehouse_id + '|' + c.item_id, { price: Number(c.avg_price), unit: c.unit ?? '' })
-    return m
-  }, [data])
-  const detail = (code: string) => {
-    const r = recipeFor(data?.recipes ?? [], code, src || 'TẠI CHỖ', wh)
-    if (!r) return null
-    const lines = r.lines.map((l) => {
-      const c = costMap.get(wh + '|' + l.id)
-      const f = c ? convFactor(l.unit, c.unit) : null
-      return { ...l, price: c?.price ?? null, cunit: c?.unit ?? '', amount: c && f != null ? Number(l.qty) * f * c.price : null }
-    }).sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1))
-    return { r, lines, total: lines.reduce((s, l) => s + (l.amount ?? 0), 0) }
-  }
+  const cost = useMemo(() => makeCostLookup(data?.costs ?? [], data?.cur ?? ''), [data])
+  const allRecipes = data?.recipes ?? []
+  const detail = (code: string) => recipeFor(allRecipes, code, src || 'TẠI CHỖ', wh)
+
+  // danh sách công thức (món bán / bán thành phẩm) để xem riêng
+  // món không bán trong 6 tháng gần nhất (theo Fabi) thì ẩn khỏi danh sách công thức món
+  const sold = data?.sold ?? null
+  const unsold = (r: Recipe) => !!sold && !sold.codes.has(r.item_id)
+  const isBtp = (r: Recipe) => /^BTP/i.test(r.item_id) || allRecipes.some((x) => x.active && x.lines.some((l) => l.id === r.item_id))
+  const recipeRows = useMemo(() => {
+    if (view === 'fc') return []
+    return allRecipes
+      .filter((r) => r.active && (view === 'btp') === isBtp(r) && (!r.warehouses.length || r.warehouses.includes(wh) || view === 'btp'))
+      .filter((r) => view === 'btp' || showOld || !unsold(r))
+      .filter((r) => match((r.item_name ?? '') + ' ' + r.item_id + ' ' + (r.code ?? '')))
+      .map((r) => ({ r, total: calcRecipe(r, allRecipes, cost, wh).total }))
+      .sort((x, y) => (x.r.item_name ?? '').localeCompare(y.r.item_name ?? '', 'vi') || (x.r.channel ?? '').localeCompare(y.r.channel ?? ''))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, data, wh, q, cost, showOld])
+  const btpCount = useMemo(() => allRecipes.filter((r) => r.active && isBtp(r)).length, [data])
+  const unsoldCount = useMemo(() => new Set(allRecipes.filter((r) => r.active && !isBtp(r) && unsold(r)).map((r) => r.item_id)).size, [data])
+  const monCount = allRecipes.filter((r) => r.active && !isBtp(r) && !unsold(r)).length
 
   async function exportFile() {
-    await exportXlsx(`gia-von-food-cost-${ym}`, ['Mã', 'Món', 'SL bán', 'Giá bán TB (có VAT)', 'Giá vốn/phần', '% cost (chưa VAT)', '% cost tháng trước', 'Đổi (điểm %)', 'Doanh thu có VAT', 'Cost NVL'],
+    await exportXlsx(`gia-von-food-cost-${ym}`, ['Mã', 'Món', 'SL bán', 'Giá bán TB (có VAT)', 'Giá vốn/phần', '% cost (chưa VAT)', '% cost tháng trước', 'Tăng/giảm (điểm %)', 'Doanh thu có VAT', 'Cost NVL'],
       [...rows.map((r) => [r.code, r.name, r.qty, Math.round(r.price), Math.round(r.unit), r.pc ?? '', r.pp ?? '', r.chg ?? '', r.revenue, Math.round(r.cost)]),
         ...extras.map((r) => [r.code, r.name + ' (chọn thêm, giá 0đ)', r.qty, 0, Math.round(r.cost / r.qty), '', '', '', 0, Math.round(r.cost)])])
   }
@@ -216,20 +227,68 @@ export default function GiaVon() {
         controls={<><MonthNav value={ym} onChange={setYm} /><BranchSelect only={isShop} all /></>}
         right={<button className="mem-btn" onClick={() => void exportFile()} disabled={!rows.length}><IconDownload /> Xuất Excel</button>}
       />
-      {d.loading ? <Loading /> : d.error ? <ErrorBox error={d.error} retry={d.reload} /> : !agg.cur.size ? (
+      <div className="seg" role="tablist" aria-label="Xem" style={{ alignSelf: 'flex-start' }}>
+        <button className={view === 'fc' ? 'on' : ''} onClick={() => setView('fc')}>Food cost theo món</button>
+        <button className={view === 'mon' ? 'on' : ''} onClick={() => { setView('mon'); setOpen(null) }}>Công thức món{data ? ` (${monCount})` : ''}</button>
+        <button className={view === 'btp' ? 'on' : ''} onClick={() => { setView('btp'); setOpen(null) }}>Công thức bán thành phẩm{data ? ` (${btpCount})` : ''}</button>
+      </div>
+      {d.loading ? <Loading /> : d.error ? <ErrorBox error={d.error} retry={d.reload} /> : view !== 'fc' ? (
+        <div className="mem-card stack">
+          <div className="row">
+            <input className="input" style={{ width: 220 }} placeholder={view === 'mon' ? 'Tìm món' : 'Tìm bán thành phẩm'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm" />
+            {view === 'mon' && sold && unsoldCount > 0 && (
+              <label className="row" style={{ gap: 6, fontSize: 13 }} title={`Theo báo cáo bán hàng Fabi từ ${sold.from.split('-').reverse().join('/')}`}>
+                <input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Hiện cả món không bán 6 tháng ({unsoldCount})
+              </label>
+            )}
+            <span className="mem-caption">Công thức lấy từ iPOS Inventory · giá vốn NVL tháng {ml} tại kho {view === 'btp' ? 'Bếp TT nếu có' : bName?.replace(/^.*CN /, '') ?? 'Cửu Long'} · bấm một dòng để xem định lượng</span>
+          </div>
+          {!allRecipes.length ? <Empty title="Chưa có công thức" hint="Chạy skill cập nhật Inventory để đưa công thức lên workspace." /> : recipeRows.length === 0 ? <Empty title="Không có công thức nào khớp" /> : (
+            <div className="table-wrap">
+              <table className="tbl keep">
+                <thead><tr>
+                  <th style={th}>{view === 'mon' ? 'Món' : 'Bán thành phẩm'}</th><th style={th}>{view === 'mon' ? 'Kênh' : 'Kho áp dụng'}</th><th style={th}>ĐVT</th>
+                  <th style={th}>Số NVL</th><th style={th}>Giá vốn theo công thức</th><th style={th}>Áp dụng từ</th>
+                </tr></thead>
+                <tbody>
+                  {recipeRows.map(({ r, total }) => {
+                    const isOpen = open === r.recipe_id
+                    return [
+                      <tr key={r.recipe_id} onClick={() => setOpen(isOpen ? null : r.recipe_id)} style={{ cursor: 'pointer' }}>
+                        <td style={{ whiteSpace: 'nowrap' }}><span aria-hidden style={{ display: 'inline-block', width: 14, color: 'var(--mem-muted)' }}>{isOpen ? '▾' : '▸'}</span>{r.item_name ?? r.item_id}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{view === 'mon' ? r.channel ?? 'Mọi kênh' : r.warehouses.length ? r.warehouses.map((w) => WAREHOUSES.find((x) => x.id === w)?.name ?? w).join(', ') : 'Mọi kho'}</td>
+                        <td>{r.unit ?? '—'}</td>
+                        <td className="num">{r.lines.length}</td>
+                        <td className="num">{total ? num(total) : '—'}</td>
+                        <td className="num">{r.from_date ? r.from_date.slice(8, 10) + '/' + r.from_date.slice(5, 7) + '/' + r.from_date.slice(0, 4) : '—'}</td>
+                      </tr>,
+                      isOpen && (
+                        <tr key={r.recipe_id + '-x'} className="sub"><td colSpan={6} style={{ maxWidth: 0, overflowX: 'auto' }}>
+                          <RecipeTable recipe={r} recipes={allRecipes} cost={cost} wh={view === 'btp' ? 'KBTT' : wh} />
+                        </td></tr>
+                      ),
+                    ]
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="mem-caption">Giá vốn theo công thức = định lượng × giá vốn Inventory của từng NVL trong tháng. Số này để đối chiếu; giá vốn dùng tính food cost vẫn là số Inventory tính sẵn.</div>
+        </div>
+      ) : !agg.cur.size ? (
         <Empty title={`Chưa có dữ liệu bán theo món tháng ${ml}`} hint="Bán theo món lấy từ D05, giá vốn lấy từ Inventory." />
       ) : (
         <div className="mem-card stack">
           <div className="mem-grid-4">
             <div>
-              <div className="mem-caption">Food cost % tháng {ml}</div>
-              <div className="mem-kpi" style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</div>
+              <div className="mem-caption">Food cost % tháng trước</div>
+              <div className="mem-kpi">{tp.p != null ? pct(tp.p) : '—'}</div>
               <div className="mem-caption">Tốt ≤ {pct(FOOD_COST_GOOD)} · cao &gt; {pct(FOOD_COST_HIGH)}</div>
             </div>
             <div>
-              <div className="mem-caption">Tháng trước</div>
-              <div className="mem-kpi">{tp.p != null ? pct(tp.p) : '—'}</div>
-              <div className="mem-caption">{t.p != null && tp.p != null ? `${t.p >= tp.p ? 'Tăng' : 'Giảm'} ${(Math.round(Math.abs(t.p - tp.p) * 1000) / 10).toLocaleString('vi-VN')} điểm %` : ''}</div>
+              <div className="mem-caption">Food cost % tháng {ml}</div>
+              <div className="mem-kpi" style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</div>
+              <div className="mem-caption">{t.p != null && tp.p != null ? `${t.p >= tp.p ? 'Tăng' : 'Giảm'} ${(Math.round(Math.abs(t.p - tp.p) * 1000) / 10).toLocaleString('vi-VN')} điểm % so tháng trước` : ''}</div>
             </div>
             <div><div className="mem-caption">Cost NVL / doanh thu chưa VAT</div><div className="mem-kpi">{money(t.cost)}</div><div className="mem-caption">trên {money(t.revEx)}</div></div>
             <div>
@@ -257,7 +316,7 @@ export default function GiaVon() {
             <table className="tbl keep">
               <thead><tr>
                 <th style={th}>Món</th><th style={th}>SL bán</th><th style={th}>Giá bán TB</th><th style={th}>Giá vốn/phần</th>
-                <th style={th}>% cost</th><th style={th}>Tháng trước</th><th style={th}>Đổi</th><th style={th}>Doanh thu</th>
+                <th style={th}>% cost tháng trước</th><th style={th}>% cost {ml}</th><th style={th}>Tăng/giảm</th><th style={th}>Doanh thu</th>
               </tr></thead>
               <tbody>
                 {rows.map((r) => {
@@ -265,12 +324,12 @@ export default function GiaVon() {
                   const det = isOpen ? detail(r.code) : null
                   return [
                     <tr key={r.code} onClick={() => setOpen(isOpen ? null : r.code)} style={{ cursor: 'pointer' }}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{r.name}{r.noCost && <span className="mem-caption" style={{ color: 'var(--danger, #c62828)' }}> · chưa có giá vốn</span>}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}><span aria-hidden style={{ display: 'inline-block', width: 14, color: 'var(--mem-muted)' }}>{isOpen ? '▾' : '▸'}</span>{r.name}{r.noCost && <span className="mem-caption" style={{ color: 'var(--danger, #c62828)' }}> · chưa có giá vốn</span>}</td>
                       <td className="num">{num(r.qty)}</td>
                       <td className="num">{num(r.price)}</td>
                       <td className="num">{r.unit ? num(r.unit) : '—'}</td>
-                      <td className="num"><b style={{ color: r.pc != null ? foodCostTone(r.pc) : undefined }}>{r.pc != null ? pct(r.pc) : '—'}</b></td>
                       <td className="num">{r.pp != null ? pct(r.pp) : '—'}</td>
+                      <td className="num"><b style={{ color: r.pc != null ? foodCostTone(r.pc) : undefined }}>{r.pc != null ? pct(r.pc) : '—'}</b></td>
                       {ptsCell(r.chg)}
                       <td className="num">{num(r.revenue)}</td>
                     </tr>,
@@ -279,22 +338,8 @@ export default function GiaVon() {
                         <td colSpan={8}>
                           {!det ? (data?.recipes.length ? 'Chưa có công thức trên Inventory cho món này.' : 'Chưa có công thức: cần đồng bộ Inventory lên workspace trước.') : (
                             <div className="stack" style={{ gap: 6 }}>
-                              <div className="mem-caption">Công thức {det.r.channel ?? 'mọi kênh'} · giá vốn NVL tại kho {bName?.replace(/^.*CN /, '') ?? 'Cửu Long'}, tháng {ml}</div>
-                              <table className="tbl keep">
-                                <thead><tr><th style={th}>Nguyên vật liệu</th><th style={th}>Định lượng</th><th style={th}>Giá vốn NVL</th><th style={th}>Thành tiền</th><th style={th}>Tỉ trọng</th></tr></thead>
-                                <tbody>
-                                  {det.lines.map((l) => (
-                                    <tr key={l.id}>
-                                      <td style={{ whiteSpace: 'nowrap' }}>{l.name}</td>
-                                      <td className="num">{Number(l.qty).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} {l.unit}</td>
-                                      <td className="num">{l.price != null ? `${l.price.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}/${l.cunit}` : '—'}</td>
-                                      <td className="num">{l.amount != null ? num(l.amount) : '—'}</td>
-                                      <td className="num">{l.amount != null && det.total ? pct(l.amount / det.total) : '—'}</td>
-                                    </tr>
-                                  ))}
-                                  <tr className="total"><td><b>Tổng theo công thức</b></td><td /><td /><td className="num"><b>{num(det.total)}</b></td><td /></tr>
-                                </tbody>
-                              </table>
+                              <div className="mem-caption">Công thức {det.channel ?? 'mọi kênh'} · giá vốn NVL tại kho {bName?.replace(/^.*CN /, '') ?? 'Cửu Long'}, tháng {ml} · dòng có ▸ là bán thành phẩm, bấm để xem công thức của nó</div>
+                              <RecipeTable recipe={det} recipes={allRecipes} cost={cost} wh={wh} />
                             </div>
                           )}
                         </td>
@@ -304,8 +349,8 @@ export default function GiaVon() {
                 })}
                 <tr className="total">
                   <td><b>Tổng</b></td><td /><td /><td />
-                  <td className="num"><b style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</b></td>
                   <td className="num">{tp.p != null ? pct(tp.p) : '—'}</td>
+                  <td className="num"><b style={{ color: t.p != null ? foodCostTone(t.p) : undefined }}>{t.p != null ? pct(t.p) : '—'}</b></td>
                   {ptsCell(t.p != null && tp.p != null ? t.p - tp.p : null)}
                   <td className="num"><b>{num(t.revenue)}</b></td>
                 </tr>

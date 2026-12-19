@@ -12,6 +12,7 @@ export interface PurchaseLine {
   supplier_name: string | null
   item_id: string
   item_name: string | null
+  item_class?: string | null
   main_unit: string | null
   main_qty: number | null
   main_price: number | null
@@ -85,13 +86,16 @@ export interface PriceChange {
   first: Batch
   pct: number | null // so với đợt trước
   batches: number
+  cls: string | null // loại hàng Inventory
 }
 
 /** Gộp dòng cùng phiếu thành một đợt (giá bình quân theo lượng), rồi so đợt cuối với đợt trước */
-export function priceChanges(lines: PurchaseLine[]): PriceChange[] {
+export function priceChanges(lines: PurchaseLine[], all = false): PriceChange[] {
+  const cls = new Map<string, string>()
+  for (const l of lines) if (l.item_class) cls.set(l.item_id, l.item_class)
   const byItem = new Map<string, Map<string, { date: string; amt: number; qty: number; supplier: string; warehouse: string; name: string; unit: string }>>()
   for (const l of lines) {
-    if (!TRACKED.test(l.item_id) || !l.main_qty || l.main_price == null) continue
+    if ((!all && !TRACKED.test(l.item_id)) || !l.main_qty || l.main_price == null) continue
     const m = byItem.get(l.item_id) ?? new Map()
     const b = m.get(l.gr_id) ?? { date: l.gr_date, amt: 0, qty: 0, supplier: l.supplier_name ?? '', warehouse: l.warehouse_id ?? '', name: l.item_name ?? '', unit: l.main_unit ?? '' }
     b.amt += Number(l.main_price) * Number(l.main_qty)
@@ -109,7 +113,7 @@ export function priceChanges(lines: PurchaseLine[]): PriceChange[] {
     const last = bs[bs.length - 1]
     const prev = bs.length > 1 ? bs[bs.length - 2] : null
     out.push({
-      item_id, item_name: last.name, unit: last.unit, last, prev, first: bs[0], batches: bs.length,
+      item_id, item_name: last.name, unit: last.unit, last, prev, first: bs[0], batches: bs.length, cls: cls.get(item_id) ?? null,
       pct: prev && prev.price ? last.price / prev.price - 1 : null,
     })
   }
@@ -266,4 +270,128 @@ export function recipeFor(recipes: Recipe[], itemId: string, channel: string | n
   if (!rs.length) return null
   const ch = (channel ?? '').toUpperCase()
   return rs.find((r) => ch && (r.channel ?? '').toUpperCase() === ch) ?? rs.find((r) => !r.channel) ?? rs[0]
+}
+
+// ---------- Nhóm hàng theo loại hàng (item_class) trên Inventory
+export type ItemGroup = 'nvl' | 'vtth' | 'hpvs' | 'ccdc' | 'ts' | 'khac'
+export const ITEM_GROUPS: { id: ItemGroup; name: string }[] = [
+  { id: 'nvl', name: 'Nguyên vật liệu' },
+  { id: 'vtth', name: 'Vật tư tiêu hao' },
+  { id: 'hpvs', name: 'Hoá phẩm vệ sinh' },
+  { id: 'ccdc', name: 'Công cụ dụng cụ' },
+  { id: 'ts', name: 'Tài sản' },
+  { id: 'khac', name: 'Văn phòng phẩm, khác' },
+]
+/** Loại hàng Inventory → nhóm; không có loại hàng thì đoán theo đầu mã hàng */
+export function itemGroup(cls: string | null | undefined, itemId = ''): ItemGroup {
+  const c = (cls ?? '').toUpperCase().trim() || itemId.toUpperCase()
+  if (/^(NVL|GIAVI|BTP|NGUYÊN VẬT LIỆU|BST)/.test(c)) return 'nvl'
+  if (/^(VTTH|VẬT TƯ TIÊU HAO)/.test(c)) return 'vtth'
+  if (/^HPVS/.test(c)) return 'hpvs'
+  if (/^CCDC/.test(c)) return 'ccdc'
+  if (/^(TSCD|NOITHAT|NỘI THẤT)/.test(c)) return 'ts'
+  // loại hàng "TIỆC" trên Inventory: dụng cụ tiệc là công cụ, còn lại (NVL tiệc, bánh tiệc…) là nguyên vật liệu
+  if (/^TIỆC/.test(c)) return /^DUNGCU/i.test(itemId) ? 'ccdc' : 'nvl'
+  return 'khac'
+}
+/** Nhóm nhỏ trong nguyên vật liệu, để biết NVL dùng ở đâu */
+export function nvlSubgroup(cls: string | null | undefined): string {
+  const c = (cls ?? '').toUpperCase()
+  if (c.startsWith('GIAVI')) return 'Gia vị'
+  if (c === 'NVLBT_BM' || c === 'BTPBT_BM') return 'Bếp TT · mặn'
+  if (c === 'NVLBT_BN') return 'Bếp TT · ngọt'
+  if (c === 'NVLST_BAR') return 'Quầy nước'
+  if (c === 'NVLST_BEP') return 'Bếp cửa hàng'
+  if (/TIỆC/.test(c)) return 'Tiệc'
+  return ''
+}
+/** Nhóm cho tồn kho: bán thành phẩm tách riêng, còn lại theo loại hàng */
+export const STOCK_GROUPS: { id: ItemGroup | 'btp'; name: string }[] = [
+  ITEM_GROUPS[0], { id: 'btp', name: 'Bán thành phẩm' }, ...ITEM_GROUPS.slice(1),
+]
+export function stockGroup(itemId: string, classes: Map<string, string>): ItemGroup | 'btp' {
+  if (/^BTP/i.test(itemId)) return 'btp'
+  return itemGroup(classes.get(itemId), itemId)
+}
+
+/** Ngày theo giờ Việt Nam (UTC+7) của một mốc giờ ISO */
+export const vnDay = (iso: string) => (/T/.test(iso) ? new Date(+new Date(iso) + 7 * 3600e3).toISOString().slice(0, 10) : iso.slice(0, 10))
+
+/** Một ngày có nhập của một mặt hàng: giá bình quân theo lượng của mọi phiếu trong ngày */
+export interface DayBuy { price: number; qty: number; suppliers: string[]; pct: number | null }
+export interface DailyRow {
+  item_id: string
+  item_name: string
+  unit: string
+  base: number | null // giá lần nhập cuối trước tháng
+  days: Map<number, DayBuy> // ngày trong tháng (1–31)
+  last: number | null // giá lần nhập cuối tính đến hết tháng
+  pct: number | null // cuối tháng so đầu tháng
+}
+
+/** Giá nhập theo từng ngày của tháng ym ('YYYY-MM'), mỗi mặt hàng có nhập trong tháng là một dòng */
+export function dailyPrices(lines: PurchaseLine[], ym: string, all = false): DailyRow[] {
+  const byItem = new Map<string, { name: string; unit: string; byDay: Map<string, { amt: number; qty: number; sup: Set<string> }> }>()
+  for (const l of lines) {
+    if (!l.main_qty || l.main_price == null || Number(l.main_price) <= 0) continue
+    const it = byItem.get(l.item_id) ?? { name: l.item_name ?? l.item_id, unit: l.main_unit ?? '', byDay: new Map() }
+    const day = vnDay(l.gr_date)
+    const b = it.byDay.get(day) ?? { amt: 0, qty: 0, sup: new Set<string>() }
+    b.amt += Number(l.main_price) * Number(l.main_qty)
+    b.qty += Number(l.main_qty)
+    if (l.supplier_name) b.sup.add(l.supplier_name)
+    it.byDay.set(day, b)
+    byItem.set(l.item_id, it)
+  }
+  const out: DailyRow[] = []
+  for (const [item_id, it] of byItem) {
+    const sorted = [...it.byDay.entries()].filter(([d]) => d.slice(0, 7) <= ym).sort((a, b) => a[0].localeCompare(b[0]))
+    const inMonth = sorted.filter(([d]) => d.startsWith(ym))
+    if (!inMonth.length && (!all || !sorted.length)) continue
+    const before = sorted.filter(([d]) => d < ym + '-01')
+    const base = before.length ? before[before.length - 1][1].amt / before[before.length - 1][1].qty : null
+    let prev = base
+    const days = new Map<number, DayBuy>()
+    for (const [d, b] of inMonth) {
+      const price = b.amt / b.qty
+      days.set(Number(d.slice(8, 10)), { price, qty: b.qty, suppliers: [...b.sup], pct: prev ? price / prev - 1 : null })
+      prev = price
+    }
+    const last = prev
+    out.push({ item_id, item_name: it.name, unit: it.unit, base, days, last, pct: base && last && inMonth.length ? last / base - 1 : null })
+  }
+  return out
+}
+
+/**
+ * Nhóm hàng hoá chi tiết theo tên (Inventory không có cấp này): NVL chia gia vị, rau củ, thịt trứng…;
+ * vật tư tiêu hao chia ly, hộp, túi… Thứ tự trong mảng là thứ tự hiện.
+ */
+const SUB_RULES: Record<string, [string, RegExp][]> = {
+  nvl: [
+    ['Hàng bán sẵn, thành phẩm nhập', /chả (cốm|mỡ|siêu)|chà bông|^hành phi|hành phi \d+ ?g|nem (giòn|xù|chua)|bánh mì|bánh giò|xôi (cốm|trắng|vàng)|khô bò|kẹo|muối tây ninh|tào phớ|sữa đậu nành nhập|xoài lắc|chè thanh sen|dừa thanh sen|^btp tương/i],
+    ['Đồ uống, quầy nước', /trà|cà phê|syrup|sinh tố|sữa|đá viên|coca|pepsi|7up|sting|nước dừa|nước cốt mận|sấu|atiso|me chua|nha đam|mứt|tinh dầu|dầu chuối|đào ngâm|vải lon|mơ ngâm|hạt nổ|cốt dừa|dừa khô|vani|màu unicorn/i],
+    ['Gia vị, nước chấm', /bột (ngọt|canh|nghệ|điều|tỏi|ngũ vị)|ngũ vị|hạt nêm|tiêu|muối|đường|mật ong|dầu|bơ tường an|nước mắm|nước màu|giấm|tương|chí chương|gia vị|hương thịt|enzyme|giòn dai|nhũ hoá|đạm đậu nành|xylose|biến tính|nước vôi|tỏi hạt sấy|muỗi đỏ/i],
+    ['Thịt, trứng', /thịt|heo|ba rọi|nạc|sườn|gà|trứng|xương/i],
+    ['Gạo, đậu, bột, đồ khô', /gạo|nếp|đậu (xanh|phộng|nành)|bột|miến|nấm|phù trúc|hạt điều|mè|vỏ bánh|bánh tráng|phô mai/i],
+    ['Rau củ quả, trái cây', /hành|tỏi|sả|gừng|ớt|cà chua|khoai|cà rốt|dưa leo|đu đủ|củ|bắp|lá (dứa|sen|chuối)|chanh|nho|cam|xoài|mận|bông sen|dừa tươi|hạt sen|cốm tươi|rau/i],
+    ['Nguyên liệu tiệc', /tiệc|hoa tươi/i],
+  ],
+  vtth: [
+    ['Khác', /đá gel|lưỡi lam|cồn|gas|nhang|dao |cây lau|xịt/i],
+    ['Đồng phục, bảo hộ', /áo|tạp dề|nón|khẩu trang|dây thun buộc/i],
+    ['Muỗng, đũa, khăn giấy', /muỗng|đũa|tăm|khăn giấy|giấy rút|que xiên/i],
+    ['Hộp, hũ, khay', /hộp|hũ|hủ|khay|chai|phễu|thùng xốp/i],
+    ['Ly, nắp, ống hút', /^(ly|nắp)|ống hút|cup holder|lót ly/i],
+    ['Túi, màng bọc, giấy gói', /túi|bao|màng|mảng|giấy nến|giấy chống/i],
+  ],
+}
+/** Thứ tự các nhóm chi tiết của một nhóm lớn (cuối cùng là "Khác") */
+export const subgroupOrder = (group: string) => [...(SUB_RULES[group] ?? []).map((r) => r[0]).filter((x) => x !== 'Khác'), 'Khác']
+/** Nhóm chi tiết của một mặt hàng; null nếu nhóm lớn không chia nhỏ */
+export function subgroupOf(group: string, name: string): string | null {
+  const rules = SUB_RULES[group]
+  if (!rules) return null
+  for (const [label, re] of rules) if (re.test(name)) return label
+  return 'Khác'
 }

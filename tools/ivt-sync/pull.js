@@ -3,7 +3,7 @@
  * lưu vào mau-bao-cao/ivt-sync/. Dùng trong skill "cap-nhat-inventory":
  *   1. Mở đúng trang Inventory bằng navigate (đổi trang bằng router trong trang KHÔNG ăn).
  *   2. Dán toàn bộ tệp này vào javascript_tool trên tab đó.
- *   3. Gọi một hàm: __ivt.purchases(2026, 12) | __ivt.cost(2026, 12) | __ivt.recipes() | __ivt.manifest()
+ *   3. Gọi một hàm: __ivt.purchases(2026, 12) | __ivt.cost(2026, 12) | __ivt.recipes() | __ivt.items() | __ivt.manifest()
  *      Hàm chạy nền; hỏi __ivt.status() mỗi ~15 giây đến khi done=true.
  */
 window.__ivt = (() => {
@@ -104,6 +104,7 @@ window.__ivt = (() => {
         warehouse_id: x.warehouse_id, item_id: x.item_id, item_name: x.item_name, unit: x.unit_name,
         opening_qty: x.opening_qty, opening_value: x.opening_value, receipt_qty: x.total_receipt_qty, receipt_value: x.total_receipt_amount,
         avg_price: x.avg_price, source: (x.detail && x.detail.source) || null, computed_at: at,
+        item_class: x.item_class_name || x.item_class_id || x.item_type_name || null,
       }
     })
     await post(`cost_${y}_${pad(m)}.json`, { month: `${y}-${pad(m)}-01`, computed_at: last || null, rows })
@@ -144,6 +145,26 @@ window.__ivt = (() => {
     return `Công thức: ${rows.length}`
   }
 
+  /** Trang: /catalogs/item (Danh mục hàng hoá) — mã hàng → loại hàng, để chia nhóm NVL / vật tư / hoá phẩm / CCDC / tài sản */
+  async function items() {
+    if (!/catalogs\/item/.test(location.pathname)) throw new Error('Chưa mở trang Danh mục hàng hoá')
+    const vm = await waitVm((v) => v.$data && 'm__listData' in v.$data && typeof v.getListData === 'function')
+    if (!vm) throw new Error('Không thấy bảng hàng hoá')
+    await waitLoaded(vm)
+    vm.m__pageSize = 5000
+    vm.m__page = 1
+    await vm.getListData()
+    await waitLoaded(vm)
+    const L = vm.m__listData || []
+    const c = vm.m__countData
+    const total = typeof c === 'number' ? c : c && (c.total ?? c.count ?? c.all)
+    if (typeof total === 'number' && total > L.length) throw new Error(`Chỉ tải ${L.length}/${total} hàng hoá`)
+    // cùng cách ghi với phiếu nhập: loại hàng = tên loại (NVLBT_BM, HPVS, TSCDST…)
+    const rows = L.map((x) => ({ item_id: x.item_id, item_name: x.item_name, item_class: x.item_class_name || null, item_class_id: x.item_class_id || null, type: x.type ?? null }))
+    await post('items.json', { rows })
+    return `Hàng hoá: ${rows.length}, có loại hàng ${rows.filter((r) => r.item_class).length}`
+  }
+
   async function manifest(costRunAt) {
     await post('manifest.json', { ran_at: new Date().toISOString(), cost_run_at: costRunAt || null })
     return 'Đã ghi manifest'
@@ -153,6 +174,7 @@ window.__ivt = (() => {
     purchases: (y, m) => run(`purchases ${m}/${y}`, () => purchases(y, m)),
     cost: (y, m) => run(`cost ${m}/${y}`, () => cost(y, m)),
     recipes: () => run('recipes', recipes),
+    items: () => run('items', items),
     manifest: (at) => run('manifest', () => manifest(at)),
     status: () => JSON.stringify({ done: S.done, err: S.err, last: S.last, log: S.log }),
   }

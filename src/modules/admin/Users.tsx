@@ -5,10 +5,13 @@ import { isDemo } from '../../core/supabase'
 import { PIN_RE, createLoginUser, listUsers, randomPin, resetPin, saveBranch, updateUser, type UserRow } from '../../core/api'
 import { ROLE_LABEL, type Role } from '../../core/types'
 
+/** Vai trò không còn dùng (MOD cửa hàng, bỏ 19/12/2026): không cho chọn khi tạo hay đổi vai trò. */
+const HIDDEN_ROLES: Role[] = ['store_mod']
+
 const STORE_PERMS = [
   { code: 'store.shift', label: 'Báo cáo ca' },
   { code: 'store.close', label: 'Sổ thu ngân (chốt ca)' },
-  { code: 'store.check', label: 'Kiểm ca đã chốt (MOD, SM)' },
+  { code: 'store.cash', label: 'Quỹ tiền mặt: xác nhận nộp tiền' },
   { code: 'store.review', label: 'Đánh giá food app' },
   { code: 'store.revenue', label: 'Đối soát cửa hàng' },
   { code: 'store.utility', label: 'Điện nước' },
@@ -147,7 +150,7 @@ function UserForm({ user, onClose, onSaved }: { user: UserRow; onClose: () => vo
         <div className="field"><label htmlFor="un">Tên hiển thị</label><input id="un" className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className="field"><label htmlFor="ur">Vai trò</label>
           <select id="ur" className="input" value={role} disabled={self} onChange={(e) => setRole(e.target.value as Role)}>
-            {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
+            {(Object.keys(ROLE_LABEL) as Role[]).filter((r) => !HIDDEN_ROLES.includes(r) || r === user.role).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
           <span className="mem-caption">Chủ xem mọi thứ. Quản lý toàn quyền Tài chính. Kế toán nội bộ thấy hết, sửa được nhưng không xóa. MOD cửa hàng chỉ dùng Báo cáo cửa hàng và Tổng quan cửa hàng. Nhân viên chỉ nhập và chỉ xem khoản mình nhập.</span></div>
         <div className="field"><span className="lbl">Chi nhánh được xem</span>
           <div className="chip-row">
@@ -302,7 +305,7 @@ function AddUser({ onClose, onSaved }: { onClose: () => void; onSaved: () => voi
             </div>
             <div className="field"><label htmlFor="ar">Vai trò</label>
               <select id="ar" className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-                {(Object.keys(ROLE_LABEL) as Role[]).filter((r) => r !== 'owner').map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></div>
+                {(Object.keys(ROLE_LABEL) as Role[]).filter((r) => r !== 'owner' && !HIDDEN_ROLES.includes(r)).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></div>
             <div className="field"><span className="lbl">Chi nhánh</span>
               <div className="chip-row">
                 {stores.map((b) => {

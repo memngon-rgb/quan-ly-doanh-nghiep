@@ -57,13 +57,32 @@ async function pushPurchases(name: string) {
   return { month: f.month, rows: f.rows.length, removed: stale.length }
 }
 
+let classCache: Map<string, string> | null = null
+async function itemClasses(): Promise<Map<string, string>> {
+  if (classCache) return classCache
+  classCache = new Map()
+  try {
+    const f = await file<{ rows: { item_id: string; item_class: string | null }[] }>('items.json')
+    for (const r of f.rows) if (r.item_class) classCache.set(r.item_id, r.item_class)
+  } catch { /* chưa quét danh mục hàng hoá */ }
+  return classCache
+}
+
 async function pushCost(name: string) {
   const f = await file<{ month: string; computed_at: string | null; rows: Row[] }>(name)
   const now = new Date().toISOString()
   // giữ dòng cuối nếu Inventory trả trùng (kho, mã)
+  // loại hàng lấy từ danh mục hàng hoá (items.json) nếu có
+  const cls = await itemClasses()
   const uniq = new Map<string, Row>()
-  for (const r of f.rows) uniq.set(`${r.warehouse_id}|${r.item_id}`, { ...r, month: f.month, synced_at: now })
-  await upsert('inv_cost_monthly', [...uniq.values()], 'month,warehouse_id,item_id')
+  for (const r of f.rows) uniq.set(`${r.warehouse_id}|${r.item_id}`, { ...r, item_class: cls.get(r.item_id as string) ?? r.item_class ?? null, month: f.month, synced_at: now })
+  try {
+    await upsert('inv_cost_monthly', [...uniq.values()], 'month,warehouse_id,item_id')
+  } catch (e) {
+    // chưa chạy 0048 (chưa có cột item_class): đẩy không kèm loại hàng
+    if (!/item_class/.test(String((e as Error).message))) throw e
+    await upsert('inv_cost_monthly', [...uniq.values()].map(({ item_class: _c, ...r }) => r), 'month,warehouse_id,item_id')
+  }
   const old = await selectAll<{ warehouse_id: string; item_id: string }>('inv_cost_monthly', 'warehouse_id,item_id', (q) => q.eq('month', f.month))
   const stale = old.filter((o) => !uniq.has(`${o.warehouse_id}|${o.item_id}`))
   for (const s of stale) {
@@ -92,6 +111,7 @@ async function pushRecipes() {
 export async function pushAll(opts: { alertDays?: number } = {}) {
   const { data: u } = await sb().auth.getUser()
   if (!u.user) throw new Error('Tab dev chưa đăng nhập workspace')
+  classCache = null
   const list = (await (await fetch('/__ivt-sync/list', { cache: 'no-store' })).json()) as string[]
   const manifest = list.includes('manifest.json') ? await file<{ ran_at: string; cost_run_at: string | null }>('manifest.json') : null
   const purchases = []
@@ -107,7 +127,7 @@ export async function pushAll(opts: { alertDays?: number } = {}) {
   // Cảnh báo giá nhập tăng: đợt nhập trong N ngày gần đây tăng ≥5% so với đợt trước
   const since = new Date(Date.now() - (opts.alertDays ?? 7) * 86400e3).toISOString()
   const from = new Date(Date.now() - 400 * 86400e3).toISOString()
-  const lines = await selectAll<PurchaseLine>('inv_purchase_lines', 'line_key,gr_id,gr_date,warehouse_id,supplier_name,item_id,item_name,main_unit,main_qty,main_price,amount', (q) => q.gte('gr_date', from))
+  const lines = await selectAll<PurchaseLine>('inv_purchase_lines', 'line_key,gr_id,gr_date,warehouse_id,supplier_name,item_id,item_name,item_class,main_unit,main_qty,main_price,amount', (q) => q.gte('gr_date', from))
   const recs = await selectAll<Recipe>('inv_recipes', '*', (q) => q.eq('active', true))
   return { counts, newRecipes: recipes?.added ?? [], alerts: summaryText(priceChanges(lines), recs, since) }
 }

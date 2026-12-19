@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 
-export type Role = 'owner' | 'manager' | 'accountant' | 'staff' | 'store_mod'
+export type Role = 'owner' | 'manager' | 'ops' | 'accountant' | 'staff' | 'store_mod'
 
 export const ROLE_LABEL: Record<Role, string> = {
   owner: 'Chủ',
   manager: 'Quản lý',
+  ops: 'Quản lý vận hành',
   accountant: 'Kế toán nội bộ',
   staff: 'Nhân viên',
   store_mod: 'MOD cửa hàng',
