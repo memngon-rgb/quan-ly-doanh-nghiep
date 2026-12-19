@@ -6,6 +6,9 @@ import { latestSaleDate, listLaunches, loadDailyData } from './api'
 import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
 import { buildHourReport } from './hours'
 import HoursSection from './HoursSection'
+import { buildSocialReport } from './social'
+import SocialSection from './SocialSection'
+import { listPosts } from '../api'
 import Launches, { SectionError, ddmm, signedPct, signedShort, toneColor, weekday, type LaunchEval } from './Launches'
 import { buildPeriodProducts, buildPeriodReport, buildShortInsights, makePeriod } from './period'
 import { evaluateLaunch } from './products'
@@ -324,6 +327,8 @@ export default function DailyReport() {
   const launches = useAsync(() => listLaunches(), [])
   // Tải 1 lần cho mọi chi nhánh được xem, lọc chi nhánh ngay trên máy (đổi lựa chọn không phải tải lại)
   const d = useAsync(async () => (date ? { key: date, data: await loadDailyData(addDays(date, -120), date, '') } : null), [date])
+  // Bài đăng social: cùng khoảng ngày với doanh thu (thương hiệu, không theo chi nhánh)
+  const posts = useAsync(async () => (date ? listPosts(addDays(date, -120), date) : []), [date])
   const raw: DailyData | null = d.data && date && d.data.key === date ? d.data.data : null
   // Chi nhánh còn bán: có số trong 30 ngày gần nhất (chi nhánh đã đóng như Nguyễn Trãi tự ẩn)
   const shops = useMemo(() => {
@@ -362,8 +367,9 @@ export default function DailyReport() {
     const results = evals.flatMap((e) => (e.result ? [e.result] : []))
     const insights = report.v && products.v ? safe(() => buildShortInsights(report.v!, products.v!, results, hours.v)) : fail<ShortInsight[]>(report.err ?? products.err)
     const daily = mode === 'day' ? safe(() => buildDailyReport(ready, date, branchNames)) : null
-    return { period, report, products, hours, evals, results, insights, daily }
-  }, [ready, date, mode, branchNames, launches.data])
+    const social = per ? safe(() => buildSocialReport(posts.data ?? [], ready.channels, per)) : fail<ReturnType<typeof buildSocialReport>>(period.err)
+    return { period, report, products, hours, evals, results, insights, daily, social }
+  }, [ready, date, mode, branchNames, launches.data, posts.data])
 
   async function copy() {
     if (!calc || !ready || !date) return
@@ -410,7 +416,7 @@ export default function DailyReport() {
   else if (d.error) body = <ErrorBox error={d.error} retry={d.reload} />
   else if (!calc || !date || !ready) body = <Loading />
   else {
-    const { period, report, products, hours, evals, insights, daily } = calc
+    const { period, report, products, hours, evals, insights, daily, social } = calc
     const r = report.v
     const per = r?.period ?? period.v
     body = (
@@ -419,6 +425,7 @@ export default function DailyReport() {
         {insights.v ? <Focus items={insights.v} /> : <SectionError title="Tập trung" error={insights.err} />}
         {r && <TrendCard key={mode} r={r} mode={mode} />}
         {!per ? <SectionError title="Giờ bán" error={period.err} /> : hours.v ? <HoursSection h={hours.v} period={per} /> : <SectionError title="Giờ bán" error={hours.err} />}
+        {per && (social.v ? <SocialSection s={social.v} period={per} /> : <SectionError title="Social ↔ doanh thu" error={social.err} />)}
         {r && per && (
           <div className={r.branches.length > 1 ? 'mem-grid-2' : ''} style={{ gap: 12 }}>
             <SegTable title="Kênh bán" rows={r.channels} p={per} />

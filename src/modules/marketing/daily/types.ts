@@ -223,3 +223,50 @@ export interface HourReport {
 }
 /** hours.ts export */
 export type BuildHourReport = (hours: HourRow[], period: Period) => HourReport
+
+/* ================================================================ SOCIAL ↔ DOANH THU */
+
+/** Một bài đăng social (bảng mkt_social_posts). views = lượt xem video / lượt hiển thị (ảnh, album). null = chưa có số. */
+export interface SocialPost {
+  id?: string
+  post_date: string            // yyyy-mm-dd (giờ VN)
+  platform: string             // 'Facebook' | 'Instagram' | 'TikTok' | 'Threads' | ...
+  format: string               // 'Reel' | 'Video' | 'Album' | 'Ảnh' | 'Bài' ...
+  url: string | null
+  title: string
+  views: number | null; likes: number | null; shares: number | null; saves: number | null; comments: number | null
+}
+
+export type PostVerdict = 'good' | 'ok' | 'weak' | 'unknown'
+export interface SocialPostRow {
+  post: SocialPost
+  engagement: number                 // like + share + lưu + bình luận (ô trống = 0)
+  /** view so với trung vị view cùng nền tảng + định dạng trong 90 ngày đến `to` */
+  viewsVsMedian: number | null
+  verdict: PostVerdict               // good: ≥1,5× trung vị · weak: ≤0,5× · ok: ở giữa · unknown: thiếu số / <5 bài so sánh
+  /** Doanh thu bán lẻ D+1..D+3 so với đúng 3 ngày đó tuần trước (TƯƠNG QUAN, không phải nhân quả); null nếu chưa đủ ngày */
+  revLift3: number | null
+}
+export interface SocialPlatformRow {
+  platform: string
+  posts: number; views: number; engagement: number
+  prevPosts: number; prevViews: number
+  pctViews: number | null            // so kỳ trước (cùng độ dài)
+  level: Level                       // theo pctViews: alarm ≤ −40%, watch ≤ −20%, good ≥ +20% (social dao động mạnh hơn doanh thu)
+}
+/** posts/views/engagement = null: tuần nằm ngoài khoảng có số social (chưa nhập), KHÁC với 0 bài. */
+export interface SocialWeek { weekStart: string; label: string; posts: number | null; views: number | null; engagement: number | null; retail: number; retailDays: number }
+export interface SocialReport {
+  hasData: boolean
+  firstPost: string | null; lastPost: string | null   // khoảng ngày có số social (toàn bộ dữ liệu đã nạp)
+  period: { posts: number; views: number; engagement: number; prevPosts: number; prevViews: number; prevEngagement: number; pctViews: number | null; pctPosts: number | null; level: Level }
+  retailPct: number | null           // bán lẻ kỳ này so kỳ trước (để đặt cạnh social)
+  platforms: SocialPlatformRow[]     // xếp theo views giảm dần
+  weeks: SocialWeek[]                // 12 tuần đến tuần chứa period.to, có cả tuần không có bài (views 0) nếu nằm trong khoảng có số social
+  posts: SocialPostRow[]             // bài trong kỳ, xếp theo views giảm dần
+  /** Tương quan view/ngày với % doanh thu bán lẻ so cùng thứ tuần trước, trễ 0..3 ngày, trên mọi ngày có cả hai số */
+  corr: { lag: number; r: number | null; n: number }[]
+  /** Kết luận 1 câu, ví dụ "Chưa thấy view đi cùng doanh thu (r cao nhất 0,23, 25 ngày)" */
+  verdict: string
+}
+export type BuildSocialReport = (posts: SocialPost[], channels: ChannelDay[], period: Period) => SocialReport
