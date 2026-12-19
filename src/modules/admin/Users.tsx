@@ -9,6 +9,7 @@ const STORE_PERMS = [
   { code: 'store.shift', label: 'Báo cáo ca' },
   { code: 'store.close', label: 'Sổ thu ngân (chốt ca)' },
   { code: 'store.check', label: 'Kiểm ca đã chốt (MOD, SM)' },
+  { code: 'store.cash', label: 'Quỹ tiền mặt: xác nhận nộp tiền' },
   { code: 'store.review', label: 'Đánh giá food app' },
   { code: 'store.revenue', label: 'Đối soát cửa hàng' },
   { code: 'store.utility', label: 'Điện nước' },
