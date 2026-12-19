@@ -1,0 +1,127 @@
+/**
+ * HỢP ĐỒNG CHUNG cho Báo cáo kinh doanh ngày (Marketing).
+ * Nguồn: iPOS D5 tự đổ về hằng sáng:
+ *   fin_daily_channels (doanh thu thuần theo kênh/ngày/chi nhánh) = fin_daily_sales.revenue = tổng fin_item_sales.revenue
+ *   fin_item_sales (theo món/kênh/ngày/chi nhánh; thường về trễ hơn kênh 1 ngày)
+ * Doanh thu ở đây luôn là doanh thu THUẦN (net, sau chiết khấu sàn).
+ * Mọi ngày dạng 'YYYY-MM-DD' theo giờ VN.
+ */
+
+/** Một dòng kênh bán của một chi nhánh trong một ngày (fin_daily_channels). */
+export interface ChannelDay { branch_id: string; sale_date: string; channel: string; orders: number; net: number; gross: number }
+/** Một dòng món của một chi nhánh, một kênh, một ngày (fin_item_sales). source = tên kênh thô như channel. */
+export interface ItemDay { branch_id: string; sale_date: string; source: string; item_code: string; item_name: string | null; qty: number; revenue: number }
+
+/** Sản phẩm mới cần đo hiệu quả (bảng mkt_product_launches). */
+export interface Launch {
+  id: string; name: string; item_codes: string[]; launch_date: string
+  /** Mục tiêu số phần/ngày (toàn hệ thống hoặc theo chi nhánh đang lọc), không bắt buộc */
+  target_qty_per_day: number | null
+  note: string; is_active: boolean
+}
+
+export interface DailyData { channels: ChannelDay[]; items: ItemDay[] }
+
+/* ---------------------------------------------------------------- report.ts */
+export type Level = 'alarm' | 'watch' | 'ok' | 'good' | 'unknown'
+
+/** So sánh một con số của ngày D với các mốc. */
+export interface Compare {
+  value: number
+  prevDay: number | null          // D-1
+  sameWeekdayLastWeek: number | null // D-7
+  sameWeekdayAvg: number | null   // TB cùng thứ 4 tuần trước (D-7, -14, -21, -28), bỏ ngày không có số
+  avg28: number | null            // TB 28 ngày trước D (D-28..D-1), bỏ ngày không có số
+  pctVsSameWeekdayAvg: number | null // (value - sameWeekdayAvg) / sameWeekdayAvg
+  z: number | null                // độ lệch chuẩn so với 8 ngày cùng thứ gần nhất trước D
+  level: Level
+}
+
+export interface SegmentRow {
+  key: string            // kênh đã gộp nhóm (vd "Grab") hoặc branch_id
+  label: string
+  net: Compare
+  orders: Compare
+  aov: number | null     // net / orders của ngày D
+  share: number          // tỉ trọng net trong tổng bán lẻ ngày D (0..1)
+  /** Đóng góp vào chênh lệch tổng so với TB cùng thứ: net.value - net.sameWeekdayAvg (VND) */
+  contribution: number | null
+}
+
+export interface DayPoint { date: string; retail: number; b2b: number; orders: number; sameWeekdayAvg: number | null }
+
+export interface Forecast {
+  date: string           // D+1
+  expected: number       // doanh thu bán lẻ dự kiến
+  low: number; high: number
+  basis: string          // giải thích ngắn cách tính, tiếng Việt
+}
+
+export interface DailyReport {
+  date: string
+  hasData: boolean
+  retail: { net: Compare; orders: Compare; aov: Compare }   // bán lẻ = mọi kênh trừ B2B
+  b2b: { net: number; orders: number; avg28: number | null }
+  channels: SegmentRow[]  // đã gộp nhóm, sắp theo net giảm dần, không gồm B2B
+  branches: SegmentRow[]  // key = branch_id, label = tên chi nhánh; chỉ bán lẻ
+  series: DayPoint[]      // 28 ngày đến D (cũ → mới), để vẽ biểu đồ
+  forecast: Forecast | null
+}
+
+/** report.ts export: buildDailyReport(data, date, branchNames) và channelGroup(raw) */
+export type BuildDailyReport = (data: DailyData, date: string, branchNames: Map<string, string>) => DailyReport
+export type ChannelGroup = (raw: string) => { key: string; label: string; isB2B: boolean }
+
+/* -------------------------------------------------------------- products.ts */
+export type ProductClass = 'core' | 'rising' | 'falling' | 'weak' | 'new' | 'normal'
+
+export interface ProductRow {
+  code: string; name: string
+  qtyDay: number; revenueDay: number          // ngày D
+  qty7: number; revenue7: number              // 7 ngày D-6..D
+  /** TB 7 ngày của 4 tuần trước đó (D-34..D-7) / 4 */
+  baseQty7: number | null; baseRevenue7: number | null
+  pct7: number | null                         // (revenue7 - baseRevenue7) / baseRevenue7
+  contribution7: number | null                // revenue7 - baseRevenue7
+  share7: number                              // tỉ trọng doanh thu 7 ngày trong tổng bán lẻ 7 ngày
+  cumShare: number                            // tỉ trọng cộng dồn khi xếp giảm dần (Pareto)
+  firstSeen: string                           // ngày bán đầu tiên trong dữ liệu đã tải
+  channelMix: { key: string; label: string; share: number }[] // theo doanh thu 7 ngày
+  cls: ProductClass
+}
+
+export interface ProductReport {
+  date: string            // ngày D thực sự dùng (có thể lùi 1 ngày nếu dữ liệu món chưa về)
+  itemsLag: boolean       // true nếu dữ liệu món ngày D chưa về và đã lùi ngày
+  rows: ProductRow[]      // chỉ kênh bán lẻ, sắp theo revenue7 giảm dần
+  top: ProductRow[]; rising: ProductRow[]; falling: ProductRow[]; weak: ProductRow[]; fresh: ProductRow[]
+}
+
+export interface LaunchPoint { date: string; qty: number; revenue: number; attach: number | null }
+export interface LaunchResult {
+  launch: Launch
+  days: number                       // số ngày từ ngày ra mắt đến D (tính cả hai đầu)
+  series: LaunchPoint[]              // từng ngày từ ngày ra mắt đến D
+  qtyPerDayFirst7: number | null; qtyPerDayLast7: number | null
+  revenueTotal: number; qtyTotal: number
+  /** attach = số phần món mới / số đơn bán lẻ cùng ngày (cùng phạm vi chi nhánh) */
+  attachFirst7: number | null; attachLast7: number | null
+  shareLast7: number | null          // tỉ trọng doanh thu 7 ngày gần nhất
+  rankLast7: number | null           // hạng theo doanh thu 7 ngày trong mọi món bán lẻ
+  vsTarget: number | null            // qtyPerDayLast7 / target_qty_per_day
+  /** TB doanh thu bán lẻ/ngày 28 ngày trước ra mắt và từ ngày ra mắt (chỉ để tham khảo, không phải nhân quả) */
+  retailBefore: number | null; retailAfter: number | null
+  verdict: 'effective' | 'watch' | 'weak' | 'too_early'
+  reasons: string[]                  // lý do bằng tiếng Việt
+}
+
+/** products.ts export: buildProductReport(data, date) và evaluateLaunch(data, launch, date) */
+export type BuildProductReport = (data: DailyData, date: string) => ProductReport
+export type EvaluateLaunch = (data: DailyData, launch: Launch, date: string) => LaunchResult
+
+/* -------------------------------------------------------------- insights.ts */
+export interface Insight { level: Level; title: string; detail: string }
+/** insights.ts export: buildInsights(report, products, launches) → các ý "Tập trung vào đâu", tối đa ~6, quan trọng nhất trước */
+export type BuildInsights = (r: DailyReport, p: ProductReport, launches: LaunchResult[]) => Insight[]
+/** insights.ts export: summaryText(...) → đoạn văn bản thuần để chép gửi Zalo */
+export type SummaryText = (r: DailyReport, p: ProductReport, insights: Insight[]) => string
