@@ -17,14 +17,22 @@ create policy fin_item_sales_select_mkt on public.fin_item_sales for select
 create table if not exists public.mkt_product_launches (
   id uuid primary key default gen_random_uuid(),
   name text not null,
-  item_codes text[] not null check (cardinality(item_codes) > 0),  -- mã món iPOS (một sản phẩm có thể nhiều mã)
-  launch_date date not null,
+  item_codes text[] not null default '{}',  -- mã món iPOS (nhiều mã được); rỗng = chờ tự khớp theo tên khi món lên D5
+  launch_date date,                         -- trống = lấy ngày bán đầu tiên của mã khớp
   target_qty_per_day numeric check (target_qty_per_day is null or target_qty_per_day > 0),
+  target_revenue_per_day numeric check (target_revenue_per_day is null or target_revenue_per_day > 0),
   note text not null default '',
   is_active boolean not null default true,
   created_by uuid default auth.uid(),
   created_at timestamptz not null default now()
 );
+-- Bản cũ của bảng (nếu đã chạy trước): cho phép chưa có mã, chưa có ngày, thêm mục tiêu doanh thu/ngày
+alter table public.mkt_product_launches drop constraint if exists mkt_product_launches_item_codes_check;
+alter table public.mkt_product_launches alter column item_codes set default '{}';
+alter table public.mkt_product_launches alter column launch_date drop not null;
+alter table public.mkt_product_launches add column if not exists target_revenue_per_day numeric
+  check (target_revenue_per_day is null or target_revenue_per_day > 0);
+
 alter table public.mkt_product_launches enable row level security;
 drop policy if exists mkt_launch_select on public.mkt_product_launches;
 drop policy if exists mkt_launch_write on public.mkt_product_launches;

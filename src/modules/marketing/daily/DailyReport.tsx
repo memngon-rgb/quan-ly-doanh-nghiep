@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from '../../../core/auth'
 import { addDays, iso, num, pct, short, vnDate } from '../../../core/format'
 import { Empty, ErrorBox, Loading, Modal, useAsync, useToast } from '../../../core/ui'
-import { latestSaleDate, listLaunches, loadDailyData } from './api'
+import { latestSaleDate, listLaunches, loadDailyData, saveLaunch } from './api'
+import { itemCatalog, matchLaunch, type LaunchMatch } from './launchMatch'
 import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
 import { buildHourReport } from './hours'
 import HoursSection from './HoursSection'
@@ -12,8 +13,8 @@ import { listPosts } from '../api'
 import Launches, { SectionError, ddmm, signedPct, signedShort, toneColor, weekday, type LaunchEval } from './Launches'
 import { buildPeriodProducts, buildPeriodReport, buildShortInsights, makePeriod } from './period'
 import { evaluateLaunch } from './products'
-import { buildDailyReport } from './report'
-import type { DailyData, Level, Mode, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass, ProductReport, ShortInsight } from './types'
+import { buildDailyReport, withB2BAsChannel } from './report'
+import type { DailyData, Launch, Level, Mode, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass, ProductReport, ShortInsight } from './types'
 
 const LEVEL: Record<Level, { label: string; color: string; bg: string; ink: string }> = {
   alarm: { label: 'Báo động', color: 'var(--mem-danger)', bg: '#fff0ec', ink: '#b3261e' },
@@ -88,16 +89,19 @@ function Overview({ r, forecast, onCopy, mode }: { r: PeriodReport; forecast: Re
   const lv: Level = r.hasData ? r.retail.net.level : 'unknown'
   const L = LEVEL[lv]
   const a = r.retail.net.pctAvg
+  const RL = r.revLabel
+  const b2bRow = r.channels.find((c) => c.key === 'b2b')
+  const b2bNote = RL === 'Doanh thu' ? (b2bRow && b2bRow.net.value > 0 ? ` (gồm B2B ${short(b2bRow.received ?? b2bRow.net.value)})` : ' (không có B2B)') : ''
   const sentence = !r.hasData
     ? `Chưa có doanh thu ${p.label}. Số liệu iPOS có thể chưa về.`
-    : `Bán lẻ ${p.label}: ${short(r.retail.net.value)}${a == null ? '' : `, ${signedPct(a)} so ${p.avgLabel}`}`
+    : `${RL} ${p.label}: ${short(r.retail.net.value)}${b2bNote}${a == null ? '' : `, ${signedPct(a)} so ${p.avgLabel}`}`
   const perDay = p.days > 0 ? r.retail.net.value / p.days : 0
   return (
     <div className="mem-card" style={{ borderLeft: `4px solid ${L.color}` }}>
       <div className="rp-sum">
         <span className="rp-pill" style={{ background: L.bg, color: L.ink }}>{L.label}</span>
         <div className="rp-sent">{sentence}
-          {mode === 'day' && r.b2b.net > 0 && <span className="mem-caption" style={{ fontWeight: 500 }}> · B2B {short(r.b2b.net)} riêng</span>}
+          {RL === 'Bán lẻ' && mode === 'day' && r.b2b.net > 0 && <span className="mem-caption" style={{ fontWeight: 500 }}> · B2B {short(r.b2b.net)} riêng</span>}
         </div>
         <button className="mem-btn mem-btn-sm" onClick={onCopy} title="Chép đoạn tóm tắt để gửi Zalo">Chép báo cáo</button>
       </div>
@@ -108,12 +112,16 @@ function Overview({ r, forecast, onCopy, mode }: { r: PeriodReport; forecast: Re
       )}
       {r.hasData && (
         <div className="kpi-strip">
-          <Kpi label="Doanh thu bán lẻ" {...cmpKpi(r.retail.net, p, short)} />
+          <Kpi label={RL === 'Doanh thu' ? 'Doanh thu (gồm B2B)' : 'Doanh thu bán lẻ'} {...cmpKpi(r.retail.net, p, short)} />
           <Kpi label="Số đơn" {...cmpKpi(r.retail.orders, p, num)} />
           <Kpi label="TB/đơn" {...cmpKpi(r.retail.aov, p, short)} />
           {mode === 'day' ? (
-            <Kpi label={forecast ? `Dự báo ${weekday(forecast.date)} ${ddmm(forecast.date)}` : 'Dự báo ngày mai'} value={forecast ? short(forecast.expected) : '—'}
+            <Kpi label={forecast ? `Dự báo bán lẻ ${weekday(forecast.date)} ${ddmm(forecast.date)}` : 'Dự báo ngày mai'} value={forecast ? short(forecast.expected) : '—'}
               title={forecast?.basis} main={<div className="rp-d"><span className="m">{forecast ? `khoảng ${short(forecast.low)}–${short(forecast.high)}` : 'chưa đủ dữ liệu'}</span></div>} />
+          ) : RL === 'Doanh thu' && b2bRow ? (
+            <Kpi label="Trong đó B2B" value={short(b2bRow.received ?? b2bRow.net.value)} title={`${p.prevLabel}: ${b2bRow.net.prev == null ? '—' : short(b2bRow.net.prev)} · ${p.avgLabel}: ${b2bRow.net.avg == null ? '—' : short(b2bRow.net.avg)}`}
+              main={<div className="rp-d"><span className="m">{num(b2bRow.orders)} đơn · {pct(Math.round(b2bRow.share * 1000) / 1000)} doanh số</span></div>}
+              sub={<Delta v={b2bRow.net.pctPrev} label={p.prevLabel} small />} />
           ) : r.b2b.net > 0 ? (
             <Kpi label="B2B (tính riêng)" value={short(r.b2b.net)} main={<div className="rp-d"><span className="m">{num(r.b2b.orders)} đơn · không vào so sánh</span></div>} />
           ) : (
@@ -241,14 +249,28 @@ function SegTable({ title, rows, p }: { title: string; rows: PeriodSegment[]; p:
 }
 
 /** Kênh: đo bằng doanh số (giá bán trên app / tại quầy), kèm đơn, tỉ trọng, so kỳ trước / TB và thực nhận. */
-function ChannelTable({ rows, p, since }: { rows: PeriodSegment[]; p: Period; since: string | null }) {
-  const sum = rows.reduce((a, s) => ({ gross: a.gross + s.net.value, orders: a.orders + s.orders, recv: a.recv + (s.received ?? 0) }), { gross: 0, orders: 0, recv: 0 })
+function ChannelTable({ rows, p, since, withB2B }: { rows: PeriodSegment[]; p: Period; since: string | null; withB2B: boolean }) {
+  const add = (xs: PeriodSegment[]) => xs.reduce((a, s) => ({ gross: a.gross + s.net.value, orders: a.orders + s.orders, recv: a.recv + (s.received ?? 0) }), { gross: 0, orders: 0, recv: 0 })
+  const sum = add(rows)
+  const hasB2B = rows.some((s) => s.key === 'b2b' && (s.net.value !== 0 || s.orders > 0))
+  const retailSum = hasB2B ? add(rows.filter((s) => s.key !== 'b2b')) : null
+  const totRow = (label: string, t: typeof sum, share: string) => (
+    <tr>
+      <td><b>{label}</b></td>
+      <td className="num"><b>{short(t.gross)}</b></td>
+      <td className="num">{share}</td>
+      <td className="num"><b>{num(t.orders)}</b></td>
+      <td className="num">{t.orders > 0 ? short(t.gross / t.orders) : '—'}</td>
+      <td /><td /><td />
+      <td className="num"><b>{short(t.recv)}</b>{t.gross > 0 && t.recv < t.gross && <span className="mem-caption"> −{Math.round((1 - t.recv / t.gross) * 100)}%</span>}</td>
+    </tr>
+  )
   // Kỳ so sánh rơi vào trước ngày đầu tiên có số theo kênh → báo rõ thay vì để cột trống không lý do
   const noCmp = rows.length > 0 && rows.every((s) => s.net.pctPrev == null && s.net.pctAvg == null)
   const pc = (v: number | null) => <td className="num" style={{ color: toneColor(v), fontWeight: 700 }}>{v == null ? '—' : signedPct(v)}</td>
   return (
     <div className="mem-card stack" style={{ gap: 6 }}>
-      <div className="section-title">Kênh bán <span className="mem-caption" style={{ fontWeight: 500 }}>· {p.label} · theo doanh số (giá bán)</span></div>
+      <div className="section-title">Kênh bán <span className="mem-caption" style={{ fontWeight: 500 }}>· {p.label} · theo doanh số (giá bán){withB2B ? ' · gồm B2B' : ' · chưa gồm B2B'}</span></div>
       {noCmp && since && since > p.prevFrom && <div className="mem-caption">Chưa có số theo kênh của {p.prevLabel} (số theo kênh có từ {vnDate(since)}), nên chưa so sánh được.</div>}
       {!rows.length ? <div className="mem-caption">Không có doanh thu trong kỳ.</div> : (
         <div className="table-wrap"><table className="tbl keep">
@@ -277,15 +299,10 @@ function ChannelTable({ rows, p, since }: { rows: PeriodSegment[]; p: Period; si
                 {s.feeRate != null && s.feeRate > 0.005 && <span className="mem-caption" title="Khuyến mãi + hoa hồng trên doanh số"> −{Math.round(s.feeRate * 100)}%</span>}</td>
             </tr>
           ))}</tbody>
-          <tfoot><tr>
-            <td><b>Tổng bán lẻ</b></td>
-            <td className="num"><b>{short(sum.gross)}</b></td>
-            <td className="num">100%</td>
-            <td className="num"><b>{num(sum.orders)}</b></td>
-            <td className="num">{sum.orders > 0 ? short(sum.gross / sum.orders) : '—'}</td>
-            <td /><td /><td />
-            <td className="num"><b>{short(sum.recv)}</b>{sum.gross > 0 && sum.recv < sum.gross && <span className="mem-caption"> −{Math.round((1 - sum.recv / sum.gross) * 100)}%</span>}</td>
-          </tr></tfoot>
+          <tfoot>
+            {retailSum && totRow('Bán lẻ (trừ B2B)', retailSum, sum.gross > 0 ? pct(Math.round((retailSum.gross / sum.gross) * 1000) / 1000) : '—')}
+            {totRow(withB2B ? 'Tổng doanh thu' : 'Tổng bán lẻ', sum, '100%')}
+          </tfoot>
         </table></div>
       )}
     </div>
@@ -336,8 +353,8 @@ function periodText(r: PeriodReport, ins: ShortInsight[], scope: string): string
   const lines = [
     `BÁO CÁO KINH DOANH · ${p.label} · ${scope}`,
     ...(r.missingDays.length ? [`(Thiếu số ngày ${r.missingDays.map(ddmm).join(', ')})`] : []),
-    `Bán lẻ: ${short(c.net.value)} (${sp(c.net.pctAvg)} so ${p.avgLabel}; ${sp(c.net.pctPrev)} so ${p.prevLabel})`,
-    `Đơn: ${num(c.orders.value)} (${sp(c.orders.pctAvg)}) · TB/đơn ${short(c.aov.value)} (${sp(c.aov.pctAvg)})${r.b2b.net > 0 ? ` · B2B ${short(r.b2b.net)}` : ''}`,
+    `${r.revLabel}${r.revLabel === 'Doanh thu' ? ' (gồm B2B)' : ''}: ${short(c.net.value)} (${sp(c.net.pctAvg)} so ${p.avgLabel}; ${sp(c.net.pctPrev)} so ${p.prevLabel})`,
+    `Đơn: ${num(c.orders.value)} (${sp(c.orders.pctAvg)}) · TB/đơn ${short(c.aov.value)} (${sp(c.aov.pctAvg)})${r.revLabel === 'Bán lẻ' && r.b2b.net > 0 ? ` · B2B ${short(r.b2b.net)} riêng` : ''}`,
   ]
   if (r.channels.length) lines.push(`Kênh: ${r.channels.slice(0, 5).map((s) => `${s.label} ${short(s.net.value)} (${sp(s.net.pctAvg ?? s.net.pctPrev)})`).join(', ')}`)
   if (r.branches.length > 1) lines.push(`Chi nhánh: ${seg(r.branches)}`)
@@ -355,6 +372,9 @@ export default function DailyReport() {
   const [mode, setMode] = useState<Mode>('day')
   const [date, setDate] = useState<string | null>(null)
   const [copyText, setCopyText] = useState<string | null>(null)
+  // Gồm B2B vào mọi tổng/so sánh (mặc định bật, nhớ lựa chọn trên máy)
+  const [withB2B, setWithB2B] = useState<boolean>(() => { try { return localStorage.getItem('rp.withB2B') !== '0' } catch { return true } })
+  useEffect(() => { try { localStorage.setItem('rp.withB2B', withB2B ? '1' : '0') } catch { /* bỏ qua */ } }, [withB2B])
 
   const latest = useAsync(() => latestSaleDate(), [])
   useEffect(() => { if (!date && latest.data) setDate(latest.data) }, [latest.data, date])
@@ -393,15 +413,48 @@ export default function DailyReport() {
   })
   const scope = selLive.length ? selLive.map((id) => shortName(branchNames.get(id) ?? '')).join(' + ') : 'Toàn chuỗi'
 
+  // Sản phẩm mới ghi tay chưa có mã: tự khớp với món mới trên D5 theo tên (dữ liệu mọi chi nhánh)
+  const matches = useMemo(() => {
+    const out = new Map<string, LaunchMatch>()
+    if (!raw || !date || !launches.data) return out
+    const pending = launches.data.filter((l) => l.is_active && !l.item_codes.length)
+    if (!pending.length) return out
+    const cat = itemCatalog(raw.items)
+    for (const l of pending) { const m = matchLaunch(l, cat, loadFrom(date)); if (m) out.set(l.id, m) }
+    return out
+  }, [raw, date, launches.data])
+  const launchList: Launch[] | null = useMemo(() => launches.data?.map((l) => {
+    const m = matches.get(l.id)
+    return m ? { ...l, item_codes: m.codes, launch_date: l.launch_date ?? m.firstSeen } : l
+  }) ?? null, [launches.data, matches])
+  // Người có quyền sửa: lưu luôn mã vừa khớp để lần sau không phải khớp lại (mỗi món thử 1 lần mỗi phiên)
+  const saved = useRef(new Set<string>())
+  useEffect(() => {
+    if (!canEdit || !launches.data) return
+    const todo = launches.data.filter((l) => matches.has(l.id) && !saved.current.has(l.id))
+    if (!todo.length) return
+    todo.forEach((l) => saved.current.add(l.id))
+    void Promise.all(todo.map(async (l) => {
+      const m = matches.get(l.id)!
+      const { id, created_at: _c, ...rest } = l
+      await saveLaunch({ ...rest, id, item_codes: m.codes, launch_date: l.launch_date ?? m.firstSeen })
+      return `${l.name} → ${m.codes.join(', ')}`
+    })).then((done) => { toast(`Đã tự gắn mã món: ${done.join('; ')}`); launches.reload() })
+      .catch((e) => toast(`Chưa lưu được mã tự khớp: ${e instanceof Error ? e.message : String(e)}`, true))
+  }, [matches, canEdit, launches.data]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Dữ liệu cho tổng/kênh/chi nhánh/món: gộp B2B như một kênh khi bật. Giờ bán, social, sản phẩm mới luôn tính bán lẻ.
+  const view: DailyData | null = useMemo(() => (ready && withB2B ? withB2BAsChannel(ready) : ready), [ready, withB2B])
+
   const calc = useMemo(() => {
-    if (!ready || !date) return null
+    if (!ready || !view || !date) return null
     const period = safe(() => makePeriod(mode, date))
-    const report = safe(() => buildPeriodReport(ready, mode, date, branchNames))
+    const report = safe(() => buildPeriodReport(view, mode, date, branchNames))
     const per = report.v?.period ?? period.v // kỳ thật (tuần/tháng có thể lùi về ngày cuối có số)
-    const products = per ? safe(() => buildPeriodProducts(ready, per)) : fail<ProductReport>(period.err)
+    const products = per ? safe(() => buildPeriodProducts(view, per)) : fail<ProductReport>(period.err)
     const hours = per ? safe(() => buildHourReport(ready.hours ?? [], per)) : fail<ReturnType<typeof buildHourReport>>(period.err)
     const to = per?.to ?? date
-    const evals: LaunchEval[] = (launches.data ?? []).filter((l) => l.is_active && l.launch_date <= to).map((l) => {
+    const evals: LaunchEval[] = (launchList ?? []).filter((l) => l.is_active && l.item_codes.length > 0 && l.launch_date != null && l.launch_date <= to).map((l) => {
       const r = safe(() => evaluateLaunch(ready, l, to))
       return { launch: l, result: r.v, error: r.err }
     })
@@ -410,7 +463,7 @@ export default function DailyReport() {
     const daily = mode === 'day' ? safe(() => buildDailyReport(ready, date, branchNames)) : null
     const social = per ? safe(() => buildSocialReport(posts.data ?? [], ready.channels, per)) : fail<ReturnType<typeof buildSocialReport>>(period.err)
     return { period, report, products, hours, evals, results, insights, daily, social }
-  }, [ready, date, mode, branchNames, launches.data, posts.data])
+  }, [ready, view, date, mode, branchNames, launchList, posts.data])
 
   async function copy() {
     if (!calc || !ready || !date) return
@@ -441,6 +494,9 @@ export default function DailyReport() {
           {maxDate && date < maxDate && <button className="mem-btn mem-btn-sm" onClick={() => setDate(maxDate)}>Mới nhất</button>}
         </div>
       )}
+      <button className={`chip ${withB2B ? 'on' : ''}`} aria-pressed={withB2B} onClick={() => setWithB2B((v) => !v)}
+        title="Bật: B2B tính vào tổng doanh thu, kênh, chi nhánh, món và so sánh. Tắt: chỉ bán lẻ (B2B ghi riêng). Giờ bán, social và sản phẩm mới luôn tính bán lẻ.">
+        {withB2B ? '✓ ' : ''}Gồm B2B</button>
       {shops.length > 1 && (
         <div className="chip-row rp-chips">
           <button className={`chip ${!selLive.length ? 'on' : ''}`} aria-pressed={!selLive.length} onClick={() => setSel([])}>Tất cả</button>
@@ -467,10 +523,10 @@ export default function DailyReport() {
         {r && <TrendCard key={mode} r={r} mode={mode} />}
         {!per ? <SectionError title="Giờ bán" error={period.err} /> : hours.v ? <HoursSection h={hours.v} period={per} /> : <SectionError title="Giờ bán" error={hours.err} />}
         {per && (social.v ? <SocialSection s={social.v} period={per} /> : <SectionError title="Social ↔ doanh thu" error={social.err} />)}
-        {r && per && <ChannelTable rows={r.channels} p={per} since={chanSince} />}
+        {r && per && <ChannelTable rows={r.channels} p={per} since={chanSince} withB2B={withB2B} />}
         {r && per && r.branches.length > 1 && <SegTable title="Chi nhánh" rows={r.branches} p={per} />}
         {products.v && per ? <ProductSection p={products.v} period={per} /> : <SectionError title="Sản phẩm" error={products.err} />}
-        <Launches data={ready} date={per?.to ?? date} launches={launches.data} launchesError={launches.error} evals={evals} reload={launches.reload} canEdit={canEdit} />
+        <Launches data={ready} date={per?.to ?? date} launches={launchList} launchesError={launches.error} evals={evals} reload={launches.reload} canEdit={canEdit} />
       </>
     )
   }

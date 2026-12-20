@@ -1,6 +1,7 @@
 /**
  * Kỳ báo cáo Ngày / Tuần / Tháng cho Báo cáo kinh doanh (Marketing).
- * Chỉ tính toán thuần (không gọi API). Doanh thu luôn là doanh thu THUẦN bán lẻ (mọi kênh trừ B2B).
+ * Chỉ tính toán thuần (không gọi API). Doanh thu là doanh thu THUẦN bán lẻ (mọi kênh trừ B2B);
+ * nếu dữ liệu đã qua withB2BAsChannel thì B2B là một kênh thường và mọi tổng gồm luôn B2B (revLabel = 'Doanh thu').
  *
  * Nguyên tắc so sánh:
  *  - Chỉ tính chi nhánh còn hoạt động (có số trong 7 ngày đến `to`), như report.ts.
@@ -9,7 +10,7 @@
  *  - Kỳ ngày cho đúng số và mức của buildDailyReport.
  */
 import { addDays, monthRange, num, pct, short, shiftMonth } from '../../../core/format'
-import { buildDailyReport, channelGroup } from './report'
+import { B2B_AS_CHANNEL, buildDailyReport, channelGroup } from './report'
 import { buildProductReport } from './products'
 import type {
   BuildPeriodProducts, BuildPeriodReport, BuildShortInsights, ChannelDay, ChannelGroup, CumPoint, DailyReport,
@@ -315,6 +316,7 @@ export const buildPeriodReport: BuildPeriodReport = (data, mode, date, branchNam
 
   return {
     period: P, hasData, retail, b2b, missingDays,
+    revLabel: data.channels.some((x) => x.channel === B2B_AS_CHANNEL) ? 'Doanh thu' : 'Bán lẻ',
     channels: hasData ? channels : [],
     branches: hasData ? branches : [],
     weekdays, cumulative, weeks,
@@ -491,6 +493,7 @@ export const buildShortInsights: BuildShortInsights = (r, p, launches, hours) =>
   }
 
   const { net, orders, aov } = r.retail
+  const RL = r.revLabel, rl = RL.toLowerCase()
   const useAvg = net.avg != null
   const vsLabel = useAvg ? P.avgLabel : P.prevLabel
   const gap = useAvg ? net.value - (net.avg as number) : net.prev != null ? net.value - net.prev : null
@@ -504,8 +507,8 @@ export const buildShortInsights: BuildShortInsights = (r, p, launches, hours) =>
     const strong = (lv !== 'ok' && lv !== 'unknown') || Math.abs(gapPct) >= 0.05
     const rounded = Math.round(Math.abs(gapPct) * 100)
     const title = rounded === 0
-      ? `Bán lẻ ngang ${vsLabel}`
-      : `Bán lẻ ${gapPct < 0 ? 'thấp' : 'cao'} hơn ${vsLabel} ${ap(gapPct)}`
+      ? `${RL} ngang ${vsLabel}`
+      : `${RL} ${gapPct < 0 ? 'thấp' : 'cao'} hơn ${vsLabel} ${ap(gapPct)}`
     const bits = [amt(net.value)]
     if (useAvg) bits.push(`${P.avgLabel} ${amt(net.avg as number)}`)
     if (net.pctPrev != null) bits.push(`${P.prevLabel} ${sp(net.pctPrev)}`)
@@ -521,7 +524,7 @@ export const buildShortInsights: BuildShortInsights = (r, p, launches, hours) =>
       else if (oM >= aM) driver = down ? ' Giảm chủ yếu do ít đơn hơn.' : ' Tăng chủ yếu nhờ nhiều đơn hơn.'
       else driver = down ? ' Giảm chủ yếu do giá trị đơn thấp hơn.' : ' Tăng chủ yếu nhờ giá trị đơn cao hơn.'
     }
-    const detail = `${P.label}: bán lẻ ${amt(net.value)}, ${num(orders.value)} đơn, TB ${amt(aov.value)}/đơn. ` +
+    const detail = `${P.label}: ${rl} ${amt(net.value)}, ${num(orders.value)} đơn, TB ${amt(aov.value)}/đơn. ` +
       `So ${vsLabel}: doanh thu ${sp(gapPct)}, số đơn ${sp(o)}, giá trị đơn ${sp(a)}.${driver}`
     head = { level: lv, title: clip(title, 60), short: clip(bits.join(' · '), 90), detail, impact: Math.abs(gap ?? 0) }
     if (!strong) head = { ...head, level: lv === 'unknown' ? 'unknown' : 'ok' }
@@ -550,7 +553,7 @@ export const buildShortInsights: BuildShortInsights = (r, p, launches, hours) =>
         title: clip(`${w.s.label} giảm ${amt(c)} so ${segVs(w.s)} (${sp(segPct(w.s))})`, 60),
         short: clip(bits.join(' · '), 90),
         detail: `${w.kind === 'kênh' ? 'Kênh' : 'Chi nhánh'} ${w.s.label}: ${amt(w.s.net.value)} trong kỳ, ${segVs(w.s)} ${amt(w.s.net.avg ?? w.s.net.prev ?? 0)}, ` +
-          `chiếm ${ap(w.s.share)} doanh thu bán lẻ.` + (explains != null ? ` Riêng ${w.kind} này chiếm ${ap(Math.min(1, explains))} mức hụt chung (${amt(gap!)}).` : ''),
+          `chiếm ${ap(w.s.share)} ${RL === 'Doanh thu' ? 'doanh thu' : 'doanh thu bán lẻ'}.` + (explains != null ? ` Riêng ${w.kind} này chiếm ${ap(Math.min(1, explains))} mức hụt chung (${amt(gap!)}).` : ''),
         impact: Math.abs(c),
       })
     }

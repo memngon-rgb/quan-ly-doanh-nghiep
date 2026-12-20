@@ -14,10 +14,15 @@ export interface ItemDay { branch_id: string; sale_date: string; source: string;
 
 /** Sản phẩm mới cần đo hiệu quả (bảng mkt_product_launches). */
 export interface Launch {
-  id: string; name: string; item_codes: string[]; launch_date: string
-  /** Mục tiêu số phần/ngày (toàn hệ thống hoặc theo chi nhánh đang lọc), không bắt buộc */
+  /** item_codes rỗng = chưa gắn mã, chờ tự khớp theo tên khi món xuất hiện trên D5 (launchMatch.ts) */
+  id: string; name: string; item_codes: string[]
+  /** null = chưa biết, lấy ngày bán đầu tiên của mã khớp */
+  launch_date: string | null
+  /** Mục tiêu số phần/ngày và doanh thu/ngày (toàn hệ thống hoặc theo chi nhánh đang lọc), đều không bắt buộc */
   target_qty_per_day: number | null
+  target_revenue_per_day?: number | null
   note: string; is_active: boolean
+  created_at?: string
 }
 
 /** hours: dữ liệu theo giờ (có thể rỗng nếu chưa có) */
@@ -102,7 +107,8 @@ export interface ProductReport {
   top: ProductRow[]; rising: ProductRow[]; falling: ProductRow[]; weak: ProductRow[]; fresh: ProductRow[]
 }
 
-export interface LaunchPoint { date: string; qty: number; revenue: number; attach: number | null }
+/** hit: ngày đó đạt mọi mục tiêu đã đặt (null = chưa đặt mục tiêu hoặc ngày chưa có số bán lẻ) */
+export interface LaunchPoint { date: string; qty: number; revenue: number; attach: number | null; hit: boolean | null }
 export interface LaunchResult {
   launch: Launch
   days: number                       // số ngày từ ngày ra mắt đến D (tính cả hai đầu)
@@ -114,6 +120,12 @@ export interface LaunchResult {
   shareLast7: number | null          // tỉ trọng doanh thu 7 ngày gần nhất
   rankLast7: number | null           // hạng theo doanh thu 7 ngày trong mọi món bán lẻ
   vsTarget: number | null            // qtyPerDayLast7 / target_qty_per_day
+  revenuePerDayLast7: number | null
+  vsTargetRevenue: number | null     // revenuePerDayLast7 / target_revenue_per_day
+  /** Mức đạt chung = mục tiêu yếu nhất trong các mục tiêu đã đặt (null = chưa đặt mục tiêu) */
+  vsTargetAll: number | null
+  /** Số ngày đạt mục tiêu trong 7 ngày gần nhất có số / số ngày có số */
+  hitDays7: number | null; days7: number
   /** TB doanh thu bán lẻ/ngày 28 ngày trước ra mắt và từ ngày ra mắt (chỉ để tham khảo, không phải nhân quả) */
   retailBefore: number | null; retailAfter: number | null
   verdict: 'effective' | 'watch' | 'weak' | 'too_early'
@@ -187,6 +199,8 @@ export interface PeriodReport {
   weeks: WeekTotal[]
   /** Ngày trong kỳ (tuần/tháng) không có doanh thu nào: thường do file iPOS ngày đó lỗi/chưa về; tổng kỳ thiếu các ngày này */
   missingDays: string[]
+  /** Dữ liệu đã gộp B2B như một kênh (nút "Gồm B2B") → 'Doanh thu'; chỉ bán lẻ → 'Bán lẻ' */
+  revLabel: 'Doanh thu' | 'Bán lẻ'
 }
 
 /** Ý ngắn cho "Tập trung vào đâu": title ≤ ~60 ký tự, short ≤ ~90 ký tự (một dòng số liệu), detail cho ai bấm xem thêm. */

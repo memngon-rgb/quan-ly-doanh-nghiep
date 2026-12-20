@@ -65,17 +65,17 @@ export async function latestSaleDate(): Promise<string | null> {
 /* ---------- Sản phẩm mới ---------- */
 export async function listLaunches(): Promise<Launch[]> {
   if (isDemo) return loadTable<Launch>('mkt_product_launches', demoLaunches)
-  const { data, error } = await sb().from('mkt_product_launches').select('id,name,item_codes,launch_date,target_qty_per_day,note,is_active').order('launch_date', { ascending: false })
+  const { data, error } = await sb().from('mkt_product_launches').select('id,name,item_codes,launch_date,target_qty_per_day,target_revenue_per_day,note,is_active,created_at').order('created_at', { ascending: false })
   if (error) throw error
   return data as Launch[]
 }
 export async function saveLaunch(l: Omit<Launch, 'id'> & { id?: string }): Promise<void> {
   if (isDemo) {
     const rows = loadTable<Launch>('mkt_product_launches', demoLaunches)
-    saveTable('mkt_product_launches', l.id ? rows.map((x) => (x.id === l.id ? { ...x, ...l, id: x.id } : x)) : [{ ...l, id: uid() }, ...rows])
+    saveTable('mkt_product_launches', l.id ? rows.map((x) => (x.id === l.id ? { ...x, ...l, id: x.id } : x)) : [{ ...l, id: uid(), created_at: new Date().toISOString() }, ...rows])
     return
   }
-  const { id, ...rest } = l
+  const { id, created_at: _created, ...rest } = l
   const { error } = id ? await sb().from('mkt_product_launches').update(rest).eq('id', id) : await sb().from('mkt_product_launches').insert(rest)
   if (error) throw error
 }

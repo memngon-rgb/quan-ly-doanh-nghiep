@@ -20,10 +20,27 @@ function normChannel(raw: string): string {
 const titleCase = (s: string) =>
   s.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_m, sp: string, c: string) => sp + c.toUpperCase())
 
+/** Tên kênh thay cho 'B2B' khi muốn tính B2B như một kênh bình thường (xem asChannelB2B). */
+export const B2B_AS_CHANNEL = 'B2B (GỘP)'
+
+/** Đổi dòng B2B (kênh và món) thành kênh thường để mọi phép tính gồm luôn B2B. Không đổi dữ liệu gốc. */
+export function withB2BAsChannel<T extends { channels: { channel: string }[]; items: { source: string }[]; hours?: { channel: string }[] }>(data: T): T {
+  const cache = new Map<string, boolean>()
+  const isB = (c: string) => { let v = cache.get(c); if (v === undefined) { v = channelGroup(c ?? '').isB2B; cache.set(c, v) } return v }
+  return {
+    ...data,
+    channels: data.channels.map((r) => (isB(r.channel) ? { ...r, channel: B2B_AS_CHANNEL } : r)),
+    items: data.items.map((r) => (isB(r.source) ? { ...r, source: B2B_AS_CHANNEL } : r)),
+    hours: data.hours?.map((r) => (isB(r.channel) ? { ...r, channel: B2B_AS_CHANNEL } : r)),
+  }
+}
+
 /** Gộp tên kênh thô của iPOS thành nhóm kênh để báo cáo. */
 export const channelGroup: ChannelGroup = (raw) => {
   const n = normChannel(raw)
   const g = (key: string, label: string, isB2B = false) => ({ key, label, isB2B })
+  // Dòng B2B đã được "gộp như một kênh" (bật Gồm B2B trên trang): vào mọi tổng/so sánh như kênh thường
+  if (n === B2B_AS_CHANNEL) return g('b2b', 'B2B', false)
   if (n === 'B2B' || n.startsWith('B2B ')) return g('b2b', 'B2B', true)
   if (n.startsWith('TẠI CHỖ')) return g('tai_cho', 'Tại chỗ')
   if (n.startsWith('MANG VỀ')) return g('mang_ve', 'Mang về')
