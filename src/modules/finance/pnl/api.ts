@@ -55,6 +55,9 @@ export function monthDays(period: string): string[] {
 /** Giá vốn NVL theo ngày = số món bán × giá vốn công thức Inventory (view v_item_food_cost, 0045) */
 async function loadFood(from: string, to: string): Promise<{ rows: { branch_id: string; sale_date: string; cost: number | null }[]; missing: boolean }> {
   if (isDemo) return { rows: [], missing: true }
+  // nhanh: DB cộng sẵn theo cửa hàng × ngày (0052); chưa chạy migration thì tải từng món như cũ
+  const agg = await sb().rpc('pnl_food_daily', { p_from: from, p_to: to })
+  if (!agg.error) return { rows: (agg.data ?? []) as { branch_id: string; sale_date: string; cost: number | null }[], missing: false }
   const rows: { branch_id: string; sale_date: string; cost: number | null }[] = []
   for (let page = 0; page < 50; page++) {
     const { data, error } = await sb().from('v_item_food_cost').select('branch_id,sale_date,cost').gte('sale_date', from).lte('sale_date', to).range(page * 1000, page * 1000 + 999)
@@ -66,13 +69,13 @@ async function loadFood(from: string, to: string): Promise<{ rows: { branch_id: 
 }
 
 /** Tải toàn bộ dữ liệu thực tế của tháng để dựng P&L theo ngày */
-export async function loadLive(period: string, branches: Branch[]): Promise<Live> {
+export async function loadLive(period: string, branches: Branch[], withFood = true): Promise<Live> {
   const days = monthDays(period)
   const from = days[0]
   const to = days[days.length - 1]
   const unitOf = new Map(branches.map((b) => [b.id, unitOfBranch(b.name)]))
   const [chans, sales, cats, tx, food, utils] = await Promise.all([
-    listChannels('', from, to), listSales('', from, to), listCategories(), listTx('', from, to), loadFood(from, to),
+    listChannels('', from, to), listSales('', from, to), listCategories(), listTx('', from, to), withFood ? loadFood(from, to) : Promise.resolve({ rows: [], missing: false }),
     listUtilityMonths('').catch(() => []),
   ])
   const live: Live = { days, lastDay: {}, rev: {}, vat: {}, food: {}, ledger: {}, unmapped: [], utility: {}, foodMissing: food.missing }

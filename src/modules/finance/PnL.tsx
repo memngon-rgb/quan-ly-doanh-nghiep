@@ -31,7 +31,8 @@ export default function PnL() {
     const [actual, drv, own] = await Promise.all([loadDoc<ActualData>('actual', basePeriod), loadDoc<Drivers>('drivers', period), loadDoc<ActualData>('actual', period)])
     return { actual, drv, own }
   }, [period, basePeriod])
-  const live = useAsync(() => loadLive(period, branches), [period, branches.map((b) => b.id).join()])
+  // tháng đã có P&L trên web thì không cần giá vốn từng món (phần tải lâu nhất)
+  const live = useAsync(async () => (docs.data ? loadLive(period, branches, !docs.data.own) : null), [docs.data, branches.map((b) => b.id).join()])
 
   const [drivers, setDrivers] = useState<Drivers>(() => defaultDrivers(period))
   useEffect(() => {
@@ -53,7 +54,7 @@ export default function PnL() {
     } catch (e) { toast(errText(e), true); throw e }
   }
 
-  if (docs.loading || live.loading) return <Loading />
+  if (docs.loading || live.loading || (!docs.error && !live.error && !live.data)) return <Loading />
   if (docs.error || live.error || !res || !live.data) return <ErrorBox error={docs.error ?? live.error} retry={() => { docs.reload(); live.reload() }} />
 
   const units = UNITS.filter((u) => !drivers.closed.includes(u))
