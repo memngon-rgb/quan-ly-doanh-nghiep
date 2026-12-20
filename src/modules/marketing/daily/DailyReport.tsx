@@ -7,6 +7,8 @@ import { itemCatalog, matchLaunch, type LaunchMatch } from './launchMatch'
 import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
 import { buildHourReport } from './hours'
 import HoursSection from './HoursSection'
+import { buildDrinkReport } from './drinks'
+import DrinkSection from './DrinkSection'
 import { buildSocialReport } from './social'
 import SocialSection from './SocialSection'
 import { listPosts } from '../api'
@@ -461,8 +463,10 @@ export default function DailyReport() {
     const results = evals.flatMap((e) => (e.result ? [e.result] : []))
     const insights = report.v && products.v ? safe(() => buildShortInsights(report.v!, products.v!, results, hours.v)) : fail<ShortInsight[]>(report.err ?? products.err)
     const daily = mode === 'day' ? safe(() => buildDailyReport(ready, date, branchNames)) : null
+    // Bán kèm nước: luôn bán lẻ, theo chi nhánh đang chọn
+    const drinks = per ? safe(() => buildDrinkReport(ready.items, ready.channels, per)) : fail<ReturnType<typeof buildDrinkReport>>(period.err)
     const social = per ? safe(() => buildSocialReport(posts.data ?? [], ready.channels, per)) : fail<ReturnType<typeof buildSocialReport>>(period.err)
-    return { period, report, products, hours, evals, results, insights, daily, social }
+    return { period, report, products, hours, evals, results, insights, daily, social, drinks }
   }, [ready, view, date, mode, branchNames, launchList, posts.data])
 
   async function copy() {
@@ -471,7 +475,8 @@ export default function DailyReport() {
       if (!calc.report.v) throw calc.report.err
       const fc = mode === 'day' ? calc.daily?.v?.forecast : null
       return periodText(calc.report.v, calc.insights.v ?? [], scope) +
-        (fc ? `\nDự báo ${weekday(fc.date)} ${ddmm(fc.date)}: ~${short(fc.expected)}` : '')
+        (fc ? `\nDự báo ${weekday(fc.date)} ${ddmm(fc.date)}: ~${short(fc.expected)}` : '') +
+        (calc.drinks.v?.per100 != null ? `\nBán kèm nước: ${calc.drinks.v.per100.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ly/100 đơn${calc.drinks.v.delta != null ? ` (${calc.drinks.v.delta >= 0 ? '+' : '−'}${Math.abs(calc.drinks.v.delta).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} so ${calc.drinks.v.from === calc.drinks.v.to ? 'cùng thứ tuần trước' : 'kỳ trước'})` : ''}` : '')
     })
     if (!t.v) { toast('Chưa tạo được nội dung báo cáo', true); return }
     try { await navigator.clipboard.writeText(t.v); toast('Đã chép báo cáo, dán vào Zalo để gửi') } catch { setCopyText(t.v) }
@@ -513,7 +518,7 @@ export default function DailyReport() {
   else if (d.error) body = <ErrorBox error={d.error} retry={d.reload} />
   else if (!calc || !date || !ready) body = <Loading />
   else {
-    const { period, report, products, hours, evals, insights, daily, social } = calc
+    const { period, report, products, hours, evals, insights, daily, social, drinks } = calc
     const r = report.v
     const per = r?.period ?? period.v
     body = (
@@ -522,6 +527,7 @@ export default function DailyReport() {
         {insights.v ? <Focus items={insights.v} /> : <SectionError title="Tập trung" error={insights.err} />}
         {r && <TrendCard key={mode} r={r} mode={mode} />}
         {!per ? <SectionError title="Giờ bán" error={period.err} /> : hours.v ? <HoursSection h={hours.v} period={per} /> : <SectionError title="Giờ bán" error={hours.err} />}
+        {per && (drinks.v ? <DrinkSection key={`drink-${mode}`} d={drinks.v} period={per} /> : <SectionError title="Bán kèm nước" error={drinks.err} />)}
         {per && (social.v ? <SocialSection s={social.v} period={per} /> : <SectionError title="Social ↔ doanh thu" error={social.err} />)}
         {r && per && <ChannelTable rows={r.channels} p={per} since={chanSince} withB2B={withB2B} />}
         {r && per && r.branches.length > 1 && <SegTable title="Chi nhánh" rows={r.branches} p={per} />}
