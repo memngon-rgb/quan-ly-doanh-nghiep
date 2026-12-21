@@ -5,12 +5,14 @@ import { addDays, money, monthRange, shiftMonth, today } from '../../core/format
 import { DateRangePicker, type Range } from '../../core/DateRange'
 import { IconDownload } from '../../core/icons'
 import { ErrorBox, Loading, Modal, MoneyInput, PageHead, errText, useAsync, useToast } from '../../core/ui'
-import { loadDoc, loadLive, pnlTableMissing, saveDoc, type ActualData } from './pnl/api'
+import { loadDoc, loadFoodByUnit, loadLive, pnlTableMissing, saveDoc, type ActualData } from './pnl/api'
 import { Matrix, fmt, tone } from './pnl/Matrix'
+import { BreakEven } from './pnl/BreakEven'
+import { useSearchParams } from 'react-router-dom'
 import { INPUT_ROWS, MODE_LABEL, compute, defaultDrivers, key, lineOf, need, type Drivers, type Live, type LineDriver, type Mode, type Result } from './pnl/model'
 import { ROWS, STORES, UNITS, UNIT_LABEL, computeTotals, total, val, type Unit, type Values } from './pnl/template'
 
-type View = 'table' | 'days'
+type View = 'table' | 'days' | 'be'
 const mLabel = (p: string) => `T${Number(p.slice(5, 7))}/${p.slice(0, 4)}`
 const dLabel = (d: string) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '—')
 
@@ -23,7 +25,8 @@ export default function PnL() {
   const from = range.from < `${period}-01` ? `${period}-01` : range.from
   const to = range.to > monthRange(period).to ? monthRange(period).to : range.to
   const basePeriod = shiftMonth(period, -1)
-  const [view, setView] = useState<View>('table')
+  const [params] = useSearchParams()
+  const [view, setView] = useState<View>(() => (params.get('view') === 'be' ? 'be' : 'table'))
   const [lockOpen, setLockOpen] = useState(false)
   const [costOpen, setCostOpen] = useState(false)
 
@@ -31,8 +34,15 @@ export default function PnL() {
     const [actual, drv, own] = await Promise.all([loadDoc<ActualData>('actual', basePeriod), loadDoc<Drivers>('drivers', period), loadDoc<ActualData>('actual', period)])
     return { actual, drv, own }
   }, [period, basePeriod])
-  // tháng đã có P&L trên web thì không cần giá vốn từng món (phần tải lâu nhất)
-  const live = useAsync(async () => (docs.data ? loadLive(period, branches, !docs.data.own) : null), [docs.data, branches.map((b) => b.id).join()])
+  const brKey = branches.map((b) => b.id).join()
+  // số thu chi, doanh thu tải trước; giá vốn từng món tải sau (lâu nhất). Tháng đã có P&L trên web thì không cần giá vốn
+  const liveBase = useAsync(async () => (docs.data ? loadLive(period, branches, false) : null), [docs.data, brKey])
+  const food = useAsync(async () => (docs.data && !docs.data.own ? loadFoodByUnit(period, branches) : null), [docs.data, brKey])
+  const live = useMemo(() => ({
+    ...liveBase,
+    data: liveBase.data && food.data ? { ...liveBase.data, food: food.data.food, foodMissing: food.data.missing } : liveBase.data,
+  }), [liveBase, food.data])
+  const foodLoading = !!docs.data && !docs.data.own && food.loading
 
   const [drivers, setDrivers] = useState<Drivers>(() => defaultDrivers(period))
   useEffect(() => {
@@ -55,7 +65,7 @@ export default function PnL() {
   }
 
   if (docs.loading || live.loading || (!docs.error && !live.error && !live.data)) return <Loading />
-  if (docs.error || live.error || !res || !live.data) return <ErrorBox error={docs.error ?? live.error} retry={() => { docs.reload(); live.reload() }} />
+  if (docs.error || live.error || !res || !live.data) return <ErrorBox error={docs.error ?? live.error} retry={() => { docs.reload(); liveBase.reload(); food.reload() }} />
 
   const units = UNITS.filter((u) => !drivers.closed.includes(u))
   const be = need(res, live.data, drivers, base, 'ALL', 0)
@@ -70,7 +80,7 @@ export default function PnL() {
   const canLock = can('finance.settings') && !isLocked && period < today().slice(0, 7) && (!!locked || res.remaining.length === 0)
   const nAct = picked.filter((d) => d.actual).length
   const nFc = picked.length - nAct
-  const views: [View, string][] = [['table', 'Bảng P&L'], ['days', 'Từng ngày']]
+  const views: [View, string][] = [['table', 'Bảng P&L'], ['days', 'Từng ngày'], ['be', 'Dự tính']]
 
   return (
     <div className="stack">
@@ -87,14 +97,16 @@ export default function PnL() {
         </>}
       />
 
-      <div className="pnl-line">
+      {(view !== 'be' || locked) && <div className="pnl-line">
         {locked
           ? <>P&L {mLabel(period)} {isLocked ? 'đã chốt' : 'bản tạm, chưa chốt'} · Lãi/lỗ cả tháng: </>
           : <>Lãi/lỗ {dLabel(from)}–{dLabel(to)}: </>}
         <b className={tone(total(sel, 'lai_lo'))}>{money(total(sel, 'lai_lo'))}</b>
         {nFc > 0 && !locked && <span className="mem-caption"> ({nAct ? `${nAct} ngày số thật, ` : ''}{nFc} ngày dự kiến — số thật đến {dLabel(res.cutoff)})</span>}
+        {foodLoading && <span className="mem-caption"> · đang tải giá vốn theo món, tạm tính theo % tháng trước</span>}
         {res.remaining.length > 0 && !locked && <> · Còn {res.remaining.length} ngày, mỗi ngày cần bán <b>{be.perDay == null ? '—' : be.perDay === 0 ? 'đã đủ hoà vốn' : money(be.perDay)}</b> để cả tháng hoà vốn</>}
-      </div>
+      </div>}
+      {view === 'be' && !locked && foodLoading && <div className="pnl-line mem-caption">Đang tải giá vốn theo món, số tạm tính theo % tháng trước…</div>}
       {range.from < `${period}-01` && !locked && <div className="pnl-line warn">P&L tính theo từng tháng: đang hiện {dLabel(from)}–{dLabel(to)}.</div>}
       {!base && !locked && (
         <div className="pnl-line warn">
@@ -106,6 +118,7 @@ export default function PnL() {
       <div className="mem-card pnl-card">
         {(view === 'table' || locked) && <Matrix v={sel} units={units} hideZero />}
         {view === 'days' && !locked && <DayTable days={picked} />}
+        {view === 'be' && !locked && <BreakEven res={res} live={live.data} drivers={drivers} base={base} />}
       </div>
 
       {costOpen && <CostModal res={res} drivers={drivers} live={live.data} base={base} onSave={saveDrivers} onClose={() => setCostOpen(false)} />}

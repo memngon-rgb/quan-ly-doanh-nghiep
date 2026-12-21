@@ -1,9 +1,8 @@
 import { Navigate } from 'react-router-dom'
-import { IconBook, IconCalc, IconChart, IconHome, IconSettings, IconTrend, IconWallet } from '../../core/icons'
+import { IconBook, IconChart, IconHome, IconSettings, IconTrend, IconWallet } from '../../core/icons'
 import type { AppModule } from '../../core/types'
 import Dashboard from './Dashboard'
 import Counterparties from './Counterparties'
-import Forecast from './Forecast'
 import Ledger from './Ledger'
 import Reconcile from './Reconcile'
 import Revenue from './Revenue'
@@ -16,12 +15,11 @@ export const financeModule: AppModule = {
   title: 'Tài chính',
   nav: [
     { path: '/finance', label: 'Tổng quan', icon: <IconHome />, perm: 'finance.report', group: '' },
-    { path: '/finance/ledger', label: 'Thu chi', icon: <IconBook />, perm: 'finance.write', group: 'Dòng tiền' },
-    { path: '/finance/counterparties', label: 'Theo người nhận', icon: <IconWallet />, perm: 'finance.report', group: 'Dòng tiền' },
-    { path: '/finance/revenue', label: 'Báo cáo doanh thu', icon: <IconTrend />, perm: 'finance.report', group: 'Dòng tiền' },
-    { path: '/finance/reconcile', label: 'Đối soát', icon: <IconWallet />, perm: 'finance.report', group: 'Dòng tiền' },
-    { path: '/finance/forecast', label: 'Dự tính', icon: <IconCalc />, perm: 'finance.report', group: 'Phân tích' },
-    { path: '/finance/pnl', label: 'P&L', icon: <IconChart />, perm: 'finance.report', group: 'Phân tích' },
+    { path: '/finance/ledger', label: 'Thu chi', icon: <IconBook />, perm: 'finance.write', group: 'Tài chính' },
+    { path: '/finance/counterparties', label: 'Theo người nhận', icon: <IconWallet />, perm: 'finance.report', group: 'Tài chính' },
+    { path: '/finance/revenue', label: 'Báo cáo doanh thu', icon: <IconTrend />, perm: 'finance.report', group: 'Tài chính' },
+    { path: '/finance/reconcile', label: 'Đối soát', icon: <IconWallet />, perm: 'finance.report', group: 'Tài chính' },
+    { path: '/finance/pnl', label: 'P&L', icon: <IconChart />, perm: 'finance.report', group: 'Tài chính' },
     { path: '/finance/settings', label: 'Danh mục', icon: <IconSettings />, perm: 'finance.settings', group: 'Quản trị' },
   ],
   routes: [
@@ -30,7 +28,8 @@ export const financeModule: AppModule = {
     { path: '/finance/counterparties', element: <Counterparties />, perm: 'finance.report' },
     { path: '/finance/revenue', element: <Revenue />, perm: 'finance.report' },
     { path: '/finance/reconcile', element: <Reconcile />, perm: 'finance.report' },
-    { path: '/finance/forecast', element: <Forecast />, perm: 'finance.report' },
+    // Dự tính đã chuyển vào trong P&L
+    { path: '/finance/forecast', element: <Navigate to="/finance/pnl?view=be" replace />, perm: 'finance.report' },
     { path: '/finance/pnl', element: <PnL />, perm: 'finance.report' },
     // Đường cũ: chuyển sang mục Kho & hàng hoá
     { path: '/finance/food-cost', element: <Navigate to="/kho/gia-von" replace />, perm: 'finance.report' },
