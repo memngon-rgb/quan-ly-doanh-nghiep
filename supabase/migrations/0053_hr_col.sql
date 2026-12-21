@@ -1,5 +1,5 @@
 -- =====================================================================
--- 0052_hr_col.sql  |  NHÂN SỰ · COL (CHI PHÍ LƯƠNG)
+-- 0053_hr_col.sql  |  NHÂN SỰ · COL (CHI PHÍ LƯƠNG)
 -- Chỉ THÊM bảng và quyền. Chạy lại nhiều lần vẫn an toàn.
 --   hr_col_snapshots : số COL theo tháng, mỗi tháng 1 dòng. Cột data giữ nguyên
 --                      khối JSON "số tháng dạng máy đọc" của file gốc

@@ -152,7 +152,7 @@ export default function Dashboard() {
             <div className="list-item"><span>Lợi nhuận dự tính</span><b className={planProfitMonth >= 0 ? 'pos' : 'neg'}>{money(planProfitMonth)}</b></div>
             <div className="list-item"><span>Chi phí cố định / ngày</span><b>{money(sim.fixedDaily)}</b></div>
             <div className="list-item"><span>Doanh thu hòa vốn / ngày</span><b>{money(sim.breakeven)}</b></div>
-            <div className="mem-caption">Chi tiết tại mục “Dự tính”.</div>
+            <div className="mem-caption">Chi tiết tại P&L → Dự tính.</div>
           </div>
         )}
       </div>

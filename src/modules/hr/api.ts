@@ -3,7 +3,7 @@ import { isDemo, sb } from '../../core/supabase'
 import type { ColRow, ColSnapshot } from './logic'
 
 // Không có số mẫu: số lương thật chỉ nằm ở Supabase hoặc trong trình duyệt, không nằm trong mã nguồn (repo công khai).
-// Khi Supabase chưa chạy migration 0052 (chưa có bảng hr_col_snapshots), web tạm lưu trong trình duyệt này để vẫn xem được.
+// Khi Supabase chưa chạy migration 0053 (chưa có bảng hr_col_snapshots), web tạm lưu trong trình duyệt này để vẫn xem được.
 const local = () => loadTable<ColRow>('hr_col_snapshots', () => [])
 const noTable = (e: unknown) => /hr_col_snapshots|does not exist|schema cache|PGRST20[0-9]|42P01/i.test(String((e as { message?: string; code?: string })?.message ?? '') + String((e as { code?: string })?.code ?? ''))
 

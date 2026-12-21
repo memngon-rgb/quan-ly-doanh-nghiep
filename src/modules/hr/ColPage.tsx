@@ -40,7 +40,7 @@ export default function ColPage() {
           <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => setImporting(true)}>Nhập số tháng</button>
         </> : undefined} />
 
-      {d.data && colLocalOnly && !isDemo && <div className="alert warn"><div><div className="t">Số COL đang lưu tạm trong trình duyệt này</div>Supabase chưa có bảng hr_col_snapshots. Chạy file supabase/migrations/0052_hr_col.sql trong SQL Editor để lưu chung cho mọi máy, rồi nhập lại số.</div></div>}
+      {d.data && colLocalOnly && !isDemo && <div className="alert warn"><div><div className="t">Số COL đang lưu tạm trong trình duyệt này</div>Supabase chưa có bảng hr_col_snapshots. Chạy file supabase/migrations/0053_hr_col.sql trong SQL Editor để lưu chung cho mọi máy, rồi nhập lại số.</div></div>}
       {d.loading && !d.data ? <Loading /> : d.error ? <ErrorBox error={d.error} retry={d.reload} /> : !row || !r ? (
         <Empty title="Chưa có số COL tháng nào"
           hint="Mở file MEM_COL_chi-phi-luong_HRM.md trên Drive (MỀM — DATA HUB › 03_NHAN_SU_HRM), chép cả file hoặc khối JSON ở mục “Số tháng dạng máy đọc”, rồi dán vào đây."
