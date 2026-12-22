@@ -11,7 +11,7 @@
  */
 import { addDays, monthRange, num, pct, short, shiftMonth } from '../../../core/format'
 import { B2B_AS_CHANNEL, buildDailyReport, channelGroup } from './report'
-import { buildProductReport } from './products'
+import { buildProductReport, withoutStopped } from './products'
 import type {
   BuildPeriodProducts, BuildPeriodReport, BuildShortInsights, ChannelDay, ChannelGroup, CumPoint, DailyReport,
   ItemDay, LaunchResult, Level, MakePeriod, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass,
@@ -447,7 +447,7 @@ export const buildPeriodProducts: BuildPeriodProducts = (data, period) => {
   })
 
   const ex = (r: ProductRow) => (r.baseRevenue7 == null ? 0 : r.revenue7 - r.baseRevenue7 * chainF)
-  return {
+  return withoutStopped({
     date: to,
     itemsLag: lag > 0,
     chainPct7,
@@ -459,7 +459,8 @@ export const buildPeriodProducts: BuildPeriodProducts = (data, period) => {
       .sort((x, y) => ex(x) - ex(y)).slice(0, 8),
     weak: rows.filter((r) => r.cls === 'weak').sort((x, y) => x.revenue7 - y.revenue7).slice(0, 10),
     fresh: rows.filter((r) => r.cls === 'new').sort((x, y) => y.revenue7 - x.revenue7),
-  }
+    stopped: [],
+  }, retail, to)
 }
 
 /* ================================================================ buildShortInsights */
