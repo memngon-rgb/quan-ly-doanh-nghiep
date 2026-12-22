@@ -6,7 +6,7 @@ import type { ChannelDay, DailyData, HourRow, ItemDay, Launch } from './types'
 /** Đọc hết các trang (PostgREST trả tối đa 1000 dòng/lần). */
 /** `order` phải là KHOÁ CHÍNH đầy đủ: phân trang theo cột không duy nhất (chỉ sale_date) làm Postgres trả
  *  thứ tự khác nhau giữa các trang → có dòng lặp, có dòng mất (đã gặp thật: 1141 dòng kênh chỉ còn 1139 dòng khác nhau). */
-async function all<T>(table: string, select: string, from: string, to: string, branchId: string, order: string[]): Promise<T[]> {
+export async function all<T>(table: string, select: string, from: string, to: string, branchId: string, order: string[]): Promise<T[]> {
   const out: T[] = []
   for (let p = 0; ; p++) {
     let q = sb().from(table).select(select).gte('sale_date', from).lte('sale_date', to)
