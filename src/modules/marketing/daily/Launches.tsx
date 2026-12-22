@@ -20,7 +20,9 @@ export const ddmm = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}`
 export const signedPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${pct(Math.abs(v))}`
 /** +1,2 tr / −800k */
 export const signedShort = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${short(Math.abs(v))}`
-export const toneColor = (v: number | null | undefined) => (v == null || v === 0 || !Number.isFinite(v) ? undefined : v > 0 ? 'var(--mem-green)' : 'var(--mem-danger)')
+/** Tăng = xanh lá, giảm = đỏ (màu rõ, không dùng xanh rừng của thương hiệu vì dễ lẫn với chữ đen). */
+export const UP = '#16a34a', DOWN = '#dc2626'
+export const toneColor = (v: number | null | undefined) => (v == null || v === 0 || !Number.isFinite(v) ? undefined : v > 0 ? UP : DOWN)
 
 /** Thẻ báo lỗi gọn cho một phần khi hàm tính toán ném lỗi (trang vẫn chạy tiếp). */
 export function SectionError({ title, error }: { title: string; error: unknown }) {

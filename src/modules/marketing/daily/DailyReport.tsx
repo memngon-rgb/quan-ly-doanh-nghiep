@@ -15,7 +15,7 @@ import SocialSection from './SocialSection'
 import { listPosts } from '../api'
 import Launches, { SectionError, ddmm, signedPct, signedShort, toneColor, weekday, type LaunchEval } from './Launches'
 import { buildPeriodProducts, buildPeriodReport, buildShortInsights, makePeriod } from './period'
-import { evaluateLaunch } from './products'
+import { STOP_DAYS, evaluateLaunch } from './products'
 import { buildDailyReport, withB2BAsChannel } from './report'
 import type { DailyData, Launch, Level, Mode, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass, ProductReport, ShortInsight } from './types'
 
@@ -343,6 +343,11 @@ function ProductSection({ p, period }: { p: ProductReport; period: Period }) {
           ))}</tbody>
         </table></div>
       )}
+      {p.stopped.length > 0 && (
+        <div className="mem-caption" title={p.stopped.map((x) => `${x.name} (${x.code})${x.lastSeen ? ` · bán lần cuối ${ddmm(x.lastSeen)}` : ''}`).join('\n')}>
+          Đã ẩn {p.stopped.length} món ngưng bán (món bán đều: {STOP_DAYS} ngày không bán; món bán thưa: 14 ngày): {p.stopped.slice(0, 4).map((x) => x.name).join(', ')}{p.stopped.length > 4 ? '…' : ''}
+        </div>
+      )}
     </div>
   )
 }
@@ -477,7 +482,7 @@ export default function DailyReport() {
       const fc = mode === 'day' ? calc.daily?.v?.forecast : null
       return periodText(calc.report.v, calc.insights.v ?? [], scope) +
         (fc ? `\nDự báo ${weekday(fc.date)} ${ddmm(fc.date)}: ~${short(fc.expected)}` : '') +
-        (calc.drinks.v?.per100 != null ? `\nBán kèm nước: ${calc.drinks.v.per100.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ly/100 đơn${calc.drinks.v.delta != null ? ` (${calc.drinks.v.delta >= 0 ? '+' : '−'}${Math.abs(calc.drinks.v.delta).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} so ${calc.drinks.v.from === calc.drinks.v.to ? 'cùng thứ tuần trước' : 'kỳ trước'})` : ''}` : '')
+        (calc.drinks.v?.per100 != null ? `\nBán kèm nước: ${calc.drinks.v.per100.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%${calc.drinks.v.delta != null ? ` (${calc.drinks.v.delta >= 0 ? '+' : '−'}${Math.abs(calc.drinks.v.delta).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} điểm so ${calc.drinks.v.from === calc.drinks.v.to ? 'cùng thứ tuần trước' : 'kỳ trước'})` : ''}` : '')
     })
     if (!t.v) { toast('Chưa tạo được nội dung báo cáo', true); return }
     try { await navigator.clipboard.writeText(t.v); toast('Đã chép báo cáo, dán vào Zalo để gửi') } catch { setCopyText(t.v) }

@@ -1,7 +1,7 @@
 import { addDays, num, pct, short, vnDate } from '../../../core/format'
 import { channelGroup } from './report'
 import type {
-  BuildProductReport, ChannelDay, EvaluateLaunch, ItemDay, LaunchPoint, LaunchResult, ProductClass, ProductRow,
+  BuildProductReport, ChannelDay, EvaluateLaunch, ItemDay, LaunchPoint, LaunchResult, ProductClass, ProductReport, ProductRow,
 } from './types'
 
 /* Số ngày tối đa được lùi khi dữ liệu món của ngày D chưa về */
@@ -157,7 +157,7 @@ export const buildProductReport: BuildProductReport = (data, date) => {
 
   // Xếp theo phần chênh so với mức "đi theo xu hướng chuỗi"
   const c7 = (r: ProductRow) => (r.baseRevenue7 == null ? 0 : r.revenue7 - r.baseRevenue7 * chainF)
-  return {
+  return withoutStopped({
     date: D,
     itemsLag: lag,
     chainPct7,
@@ -169,7 +169,45 @@ export const buildProductReport: BuildProductReport = (data, date) => {
       .sort((x, y) => c7(x) - c7(y)).slice(0, 8),
     weak: rows.filter((r) => r.cls === 'weak').sort((x, y) => x.revenue7 - y.revenue7).slice(0, 10),
     fresh: rows.filter((r) => r.cls === 'new').sort((x, y) => y.revenue7 - x.revenue7),
+    stopped: [],
+  }, retail, D)
+}
+
+
+/** Món bán đều (≥ 40% số ngày trong 28 ngày trước lần bán cuối): STOP_DAYS ngày không bán thì coi là ngưng. */
+export const STOP_DAYS = 5
+/** Món bán thưa (đồ đóng gói, bán vài ngày một lần): cần lâu hơn mới coi là ngưng. */
+export const STOP_DAYS_SPARSE = 14
+
+/**
+ * Bỏ món đã ngưng bán khỏi các danh sách. Xu hướng chuỗi (đã tính trước) giữ nguyên; danh sách bị ẩn ở `stopped`.
+ */
+export function withoutStopped(p: ProductReport, retail: ItemDay[], D: string): ProductReport {
+  const days = new Map<string, Set<string>>()
+  for (const r of retail) {
+    if (r.sale_date > D || fin(r.qty) <= 0) continue
+    let set = days.get(r.item_code)
+    if (!set) days.set(r.item_code, (set = new Set()))
+    set.add(r.sale_date)
   }
+  const info = (code: string) => {
+    const set = days.get(code)
+    if (!set?.size) return { stopped: true, last: null as string | null }
+    let last = ''
+    for (const d of set) if (d > last) last = d
+    const from28 = addDays(last, -27)
+    let n = 0
+    for (const d of set) if (d >= from28) n++
+    const need = n / 28 >= 0.4 ? STOP_DAYS : STOP_DAYS_SPARSE
+    return { stopped: last < addDays(D, -(need - 1)), last }
+  }
+  const stoppedRows: { code: string; name: string; lastSeen: string | null }[] = []
+  for (const r of p.rows) { const i = info(r.code); if (i.stopped) stoppedRows.push({ code: r.code, name: r.name, lastSeen: i.last }) }
+  if (!stoppedRows.length) return { ...p, stopped: [] }
+  const gone = new Set(stoppedRows.map((r) => r.code))
+  const keep = (xs: ProductRow[]) => xs.filter((r) => !gone.has(r.code))
+  const rows = keep(p.rows)
+  return { ...p, rows, top: rows.slice(0, 10), rising: keep(p.rising), falling: keep(p.falling), weak: keep(p.weak), fresh: keep(p.fresh), stopped: stoppedRows }
 }
 
 /* ================================================================ evaluateLaunch */
