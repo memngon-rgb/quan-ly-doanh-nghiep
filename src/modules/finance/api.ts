@@ -173,7 +173,7 @@ export async function listSales(branchId: string, from: string, to: string): Pro
   const out: Sale[] = []
   for (let page = 0; ; page++) {
     const { data, error } = await branchFilter(sb().from('fin_daily_sales').select('*').gte('sale_date', from).lte('sale_date', to), branchId)
-      .order('sale_date').range(page * 1000, page * 1000 + 999)
+      .order('sale_date').order('branch_id').range(page * 1000, page * 1000 + 999)
     if (error) throw error
     out.push(...(data as Sale[]))
     if ((data?.length ?? 0) < 1000) break
@@ -231,7 +231,7 @@ export async function listChannels(branchId: string, from: string, to: string): 
   const out: Channel[] = []
   for (let page = 0; ; page++) {
     const { data, error } = await branchFilter(sb().from('fin_daily_channels').select('*').gte('sale_date', from).lte('sale_date', to), branchId)
-      .order('sale_date').range(page * 1000, page * 1000 + 999)
+      .order('sale_date').order('branch_id').order('channel').range(page * 1000, page * 1000 + 999)
     if (error) throw error
     out.push(...(data as Channel[]))
     if ((data?.length ?? 0) < 1000) break
@@ -259,7 +259,7 @@ export async function listPayments(branchId: string, from: string, to: string): 
   const out: Payment[] = []
   for (let page = 0; ; page++) {
     const { data, error } = await branchFilter(sb().from('fin_daily_payments').select('*').gte('pay_date', from).lte('pay_date', to), branchId)
-      .order('pay_date').range(page * 1000, page * 1000 + 999)
+      .order('pay_date').order('branch_id').order('method').range(page * 1000, page * 1000 + 999)
     if (error) throw error
     out.push(...(data as Payment[]))
     if ((data?.length ?? 0) < 1000) break
