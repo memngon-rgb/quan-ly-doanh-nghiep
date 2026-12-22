@@ -69,8 +69,16 @@ interface Acc {
   mix: Map<string, { label: string; rev: number }>
 }
 
+/** Bỏ chi nhánh đã đóng (không có số kênh trong 7 ngày đến D) để không kéo lệch nền so sánh. */
+function openBranchItems(data: { channels: { branch_id: string; sale_date: string }[]; items: ItemDay[] }, D: string): ItemDay[] {
+  const from7 = addDays(D, -7)
+  const active = new Set<string>()
+  for (const r of data.channels) if (r.sale_date >= from7 && r.sale_date <= D) active.add(r.branch_id)
+  return active.size ? data.items.filter((r) => active.has(r.branch_id)) : data.items
+}
+
 export const buildProductReport: BuildProductReport = (data, date) => {
-  const retail = retailItems(data.items)
+  const retail = retailItems(openBranchItems(data, date))
   const { date: D, lag } = resolveItemDate(retail, date)
   const from7 = addDays(D, -6)
   const baseFrom = addDays(D, -34), baseTo = addDays(D, -7)
@@ -169,8 +177,12 @@ export const buildProductReport: BuildProductReport = (data, date) => {
 export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
   const retail = retailItems(data.items)
   const { date: D } = resolveItemDate(retail, date)
-  const L = launch.launch_date
   const codes = new Set(launch.item_codes)
+  // Chưa ghi ngày ra mắt → ngày bán đầu tiên của các mã trong dữ liệu
+  let L = launch.launch_date ?? ''
+  if (!L) for (const r of retail) if (codes.has(r.item_code) && (!L || r.sale_date < L)) L = r.sale_date
+  const tQty = launch.target_qty_per_day != null && launch.target_qty_per_day > 0 ? launch.target_qty_per_day : null
+  const tRev = launch.target_revenue_per_day != null && launch.target_revenue_per_day > 0 ? launch.target_revenue_per_day : null
   const byDay = retailByDay(data.channels)
 
   // Chuỗi theo ngày
@@ -185,21 +197,23 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
   if (L) for (let d = L; d <= D; d = addDays(d, 1)) {
     const e = qtyByDay.get(d) ?? { qty: 0, revenue: 0 }
     const orders = byDay.get(d)?.orders
-    series.push({ date: d, qty: e.qty, revenue: e.revenue, attach: orders != null && orders > 0 ? e.qty / orders : null })
+    const hit = (tQty == null && tRev == null) || orders == null ? null : (tQty == null || e.qty >= tQty) && (tRev == null || e.revenue >= tRev)
+    series.push({ date: d, qty: e.qty, revenue: e.revenue, attach: orders != null && orders > 0 ? e.qty / orders : null, hit })
   }
   const days = series.length
   const qtyTotal = series.reduce((s, p) => s + p.qty, 0)
   const revenueTotal = series.reduce((s, p) => s + p.revenue, 0)
 
   const windowStats = (pts: LaunchPoint[]) => {
-    let qty = 0, nDays = 0, aQty = 0, aOrders = 0
+    let qty = 0, rev = 0, nDays = 0, aQty = 0, aOrders = 0, hits = 0
     for (const p of pts) {
       const o = byDay.get(p.date)
       if (!o) continue
-      nDays++; qty += p.qty
+      nDays++; qty += p.qty; rev += p.revenue
+      if (p.hit) hits++
       if (o.orders > 0) { aQty += p.qty; aOrders += o.orders }
     }
-    return { perDay: nDays > 0 ? qty / nDays : null, attach: div(aQty, aOrders) }
+    return { perDay: nDays > 0 ? qty / nDays : null, revPerDay: nDays > 0 ? rev / nDays : null, attach: div(aQty, aOrders), nDays, hits }
   }
   const first = windowStats(series.slice(0, 7))
   const last = windowStats(series.slice(-7))
@@ -221,8 +235,12 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     rankLast7 = mine > 0 ? 1 + others.filter((v) => v > mine).length : null
   }
 
-  const target = launch.target_qty_per_day
-  const vsTarget = target != null && target > 0 && last.perDay != null ? last.perDay / target : null
+  const target = tQty
+  const vsTarget = tQty != null && last.perDay != null ? last.perDay / tQty : null
+  const vsTargetRevenue = tRev != null && last.revPerDay != null ? last.revPerDay / tRev : null
+  const parts = [vsTarget, vsTargetRevenue].filter((x): x is number => x != null)
+  const vsTargetAll = parts.length ? Math.min(...parts) : null
+  const hasTarget = tQty != null || tRev != null
 
   const meanNet = (from: string, to: string) => {
     let s = 0, n = 0
@@ -236,11 +254,15 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
   const a1 = first.attach, aL = last.attach
   const attachKept = a1 == null || aL == null || aL >= 0.85 * a1
   const attachDropped = a1 != null && aL != null && aL < 0.6 * a1
+  // Có mục tiêu: kết luận theo TB 7 ngày gần nhất so với mục tiêu (từng ngày chỉ để xem nhịp, vì T7/CN bán khác ngày thường)
+  //   ≥ 100% → Hiệu quả · 80–100% → Theo dõi (gần đạt) · < 80% → Chưa hiệu quả
+  // Chưa đặt mục tiêu: theo hạng doanh thu 7 ngày (top 15) và tỉ lệ kèm đơn giữ được
   let verdict: LaunchResult['verdict']
   if (days < 7) verdict = 'too_early'
   else if (qtyTotal <= 0) verdict = 'weak'
-  else if ((vsTarget == null ? rankLast7 != null && rankLast7 <= 15 : vsTarget >= 1) && attachKept) verdict = 'effective'
-  else if ((vsTarget != null && vsTarget < 0.6) || attachDropped) verdict = 'weak'
+  else if (hasTarget) verdict = vsTargetAll == null ? 'watch' : vsTargetAll >= 1 ? 'effective' : vsTargetAll >= 0.8 ? 'watch' : 'weak'
+  else if (rankLast7 != null && rankLast7 <= 15 && attachKept) verdict = 'effective'
+  else if (attachDropped) verdict = 'weak'
   else verdict = 'watch'
 
   const reasons: string[] = []
@@ -252,9 +274,14 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     if (verdict === 'too_early') reasons.push(`Mới ra mắt ${days} ngày, cần đủ 7 ngày để đánh giá: đã bán ${num(qtyTotal)} phần, ${short(revenueTotal)}.`)
     if (last.perDay != null) {
       const head = days > 7 ? '7 ngày gần nhất bán' : 'Đang bán'
-      reasons.push(target != null && target > 0 && vsTarget != null
-        ? `${head} ${dec1(last.perDay)} phần/ngày, đạt ${pct(vsTarget)} mục tiêu ${num(target)}.`
-        : `${head} ${dec1(last.perDay)} phần/ngày${rankLast7 != null ? `, xếp hạng ${rankLast7} theo doanh thu 7 ngày` : ''}${shareLast7 != null ? ` (${pct(shareLast7)} doanh thu món)` : ''}.`)
+      if (hasTarget) {
+        const bits: string[] = []
+        if (target != null && vsTarget != null) bits.push(`${dec1(last.perDay)}/${num(target)} phần/ngày (${pct(Math.round(vsTarget * 100) / 100)})`)
+        if (tRev != null && vsTargetRevenue != null && last.revPerDay != null) bits.push(`${short(last.revPerDay)}/${short(tRev)} doanh thu/ngày (${pct(Math.round(vsTargetRevenue * 100) / 100)})`)
+        reasons.push(`${head} ${bits.join(', ')}${last.nDays > 0 ? `; đạt mục tiêu ${last.hits}/${last.nDays} ngày` : ''}.`)
+      } else {
+        reasons.push(`${head} ${dec1(last.perDay)} phần/ngày${rankLast7 != null ? `, xếp hạng ${rankLast7} theo doanh thu 7 ngày` : ''}${shareLast7 != null ? ` (${pct(shareLast7)} doanh thu món)` : ''}. Chưa đặt mục tiêu nên đánh giá theo hạng.`)
+      }
     }
     if (days > 7 && a1 != null && aL != null) {
       if (attachDropped) reasons.push(`Tỉ lệ kèm đơn giảm từ ${pct(a1)} xuống ${pct(aL)}: khách thử rồi không quay lại.`)
@@ -274,6 +301,8 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     revenueTotal, qtyTotal,
     attachFirst7: a1, attachLast7: aL,
     shareLast7, rankLast7, vsTarget,
+    revenuePerDayLast7: last.revPerDay, vsTargetRevenue, vsTargetAll,
+    hitDays7: hasTarget ? last.hits : null, days7: last.nDays,
     retailBefore, retailAfter,
     verdict, reasons: reasons.slice(0, 4),
   }

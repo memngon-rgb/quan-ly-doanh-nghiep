@@ -6,9 +6,9 @@ import { payablesModule } from './payables'
 import { receivablesModule } from './receivables'
 import { advancesModule } from './advances'
 import { debtsModule } from './debts'
-import { hrModule } from './hr'
-import { marketingModule } from './marketing'
 import { inventoryModule } from './inventory'
+import { marketingModule } from './marketing'
+import { hrModule } from './hr'
 
 /**
  * DANH SÁCH MÔ-ĐUN. Muốn thêm hạng mục mới (Kho, Nhân sự, Đi chợ...):

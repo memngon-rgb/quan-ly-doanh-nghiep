@@ -2,6 +2,8 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { addDays, num, pct, short, today, vnDate } from '../../../core/format'
 import { Modal, errText, useToast } from '../../../core/ui'
 import { deleteLaunch, saveLaunch } from './api'
+import { Sparkline } from './charts'
+import { itemCatalog, matchLaunch } from './launchMatch'
 import type { DailyData, Launch, LaunchResult } from './types'
 
 /* ---------- Tiện ích hiển thị dùng chung cho Báo cáo ngày ---------- */
@@ -20,12 +22,11 @@ export const signedPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${pc
 export const signedShort = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${short(Math.abs(v))}`
 export const toneColor = (v: number | null | undefined) => (v == null || v === 0 || !Number.isFinite(v) ? undefined : v > 0 ? 'var(--mem-green)' : 'var(--mem-danger)')
 
-/** Thẻ báo lỗi cho một phần khi hàm tính toán ném lỗi (trang vẫn chạy tiếp). */
+/** Thẻ báo lỗi gọn cho một phần khi hàm tính toán ném lỗi (trang vẫn chạy tiếp). */
 export function SectionError({ title, error }: { title: string; error: unknown }) {
   return (
-    <div className="mem-card stack" style={{ gap: 10 }}>
-      <div className="section-title">{title}</div>
-      <div className="alert bad" role="alert"><div><div className="t">Chưa tính được phần này</div><div>{errText(error)}</div></div></div>
+    <div className="mem-card rp-err" role="alert" title={errText(error)}>
+      <b>{title}</b><span className="mem-caption">Chưa tính được · {errText(error)}</span>
     </div>
   )
 }
@@ -34,12 +35,12 @@ const VERDICT: Record<LaunchResult['verdict'], { label: string; cls: string }> =
   effective: { label: 'Hiệu quả', cls: 'mem-tag-success' },
   watch: { label: 'Theo dõi', cls: 'mem-tag-warning' },
   weak: { label: 'Chưa hiệu quả', cls: 'mem-tag-danger' },
-  too_early: { label: 'Mới ra, chưa đủ 7 ngày', cls: 'mem-tag-neutral' },
+  too_early: { label: 'Chưa đủ 7 ngày', cls: 'mem-tag-neutral' },
 }
 
 export interface LaunchEval { launch: Launch; result: LaunchResult | null; error: unknown }
 
-/** Sản phẩm mới: thẻ đo hiệu quả từng món + quản lý danh sách (thêm, sửa, xóa). */
+/** Sản phẩm mới: mỗi món một dòng gọn (đánh giá, 3 con số, đường số phần/ngày, lý do chính) + thêm/sửa/xóa. */
 export default function Launches({ data, date, launches, launchesError, evals, reload, canEdit }: {
   data: DailyData; date: string; launches: Launch[] | null; launchesError: unknown; evals: LaunchEval[]; reload: () => void; canEdit: boolean
 }) {
@@ -53,94 +54,109 @@ export default function Launches({ data, date, launches, launchesError, evals, r
     try { await deleteLaunch(l.id); toast('Đã xóa'); reload() } catch (e) { toast(errText(e), true) }
   }
   const actions = (l: Launch) => canEdit && (
-    <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+    <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
       <button className="mem-btn mem-btn-sm" onClick={() => setEditing(l)}>Sửa</button>
-      <button className="mem-btn mem-btn-sm" onClick={() => void remove(l)}>Xóa</button>
+      <button className="mem-btn mem-btn-sm" onClick={() => void remove(l)} aria-label={`Xóa ${l.name}`}>Xóa</button>
     </div>
   )
 
   return (
-    <div className="mem-card stack">
+    <div className="mem-card stack" style={{ gap: 4 }}>
       <div className="spread">
-        <div>
-          <div className="section-title">Sản phẩm mới</div>
-          <div className="mem-caption">Đo số phần bán mỗi ngày, tỉ lệ kèm đơn và thứ hạng của món mới từ ngày ra mắt đến {vnDate(date)}.</div>
-        </div>
-        {canEdit && <button className="mem-btn mem-btn-primary" onClick={() => setEditing('new')}>Thêm sản phẩm mới</button>}
+        <div className="section-title" title={`Hiệu quả từ ngày ra mắt đến ${ddmm(date)}. Doanh thu trước/sau ra mắt chỉ để tham khảo, không chứng minh món mới là nguyên nhân.`}>Sản phẩm mới</div>
+        {canEdit && <button className="mem-btn mem-btn-sm mem-btn-primary" onClick={() => setEditing('new')}>+ Thêm</button>}
       </div>
 
       {launchesError ? (
-        <div className="alert bad" role="alert"><div><div className="t">Không tải được danh sách sản phẩm mới</div><div>{errText(launchesError)}</div></div></div>
+        <div className="mem-caption" role="alert" style={{ color: 'var(--mem-danger)' }}>Không tải được danh sách sản phẩm mới · {errText(launchesError)}</div>
       ) : launches == null ? null : !launches.length ? (
-        <div className="empty"><b>Chưa có sản phẩm mới nào</b><div>Khi ra món mới, thêm vào đây (tên, ngày ra mắt, mã món trên iPOS) để theo dõi hiệu quả hằng ngày.</div></div>
+        <div className="mem-caption">Chưa có sản phẩm mới. Chỉ cần ghi tên món và mục tiêu: khi món lên D5, mã iPOS được tự gắn và đánh giá hằng ngày theo mục tiêu.</div>
       ) : (
-        <>
-          {evals.length > 0 && <div className="mem-grid-2">{evals.map((e) => <LaunchCard key={e.launch.id} ev={e} actions={actions(e.launch)} />)}</div>}
-          {others.length > 0 && (
-            <div className="table-wrap"><table className="tbl">
-              <thead><tr><th>Sản phẩm</th><th>Ngày ra mắt</th><th>Mã món</th><th>Trạng thái</th>{canEdit && <th />}</tr></thead>
-              <tbody>{others.map((l) => (
-                <tr key={l.id}>
-                  <td><b>{l.name}</b>{l.note && <div className="mem-caption">{l.note}</div>}</td>
-                  <td data-label="Ngày ra mắt">{vnDate(l.launch_date)}</td>
-                  <td data-label="Mã món">{l.item_codes.join(', ')}</td>
-                  <td data-label="Trạng thái">{!l.is_active ? <span className="mem-tag mem-tag-neutral">Ngừng theo dõi</span> : <span className="mem-tag mem-tag-neutral">Ra mắt sau ngày đang xem</span>}</td>
-                  {canEdit && <td>{actions(l)}</td>}
-                </tr>
-              ))}</tbody>
-            </table></div>
-          )}
-        </>
+        <div>
+          {evals.map((e) => <LaunchRow key={e.launch.id} ev={e} actions={actions(e.launch)} />)}
+          {others.map((l) => (
+            <div key={l.id} className="rp-launch rp-launch-off">
+              <div style={{ gridArea: 'name', minWidth: 0 }}><b>{l.name}</b> <span className="mem-caption">· {!l.is_active ? 'ngừng theo dõi'
+                : !l.item_codes.length ? `chờ món lên D5: sẽ tự gắn mã khi có món mới khớp tên${l.launch_date ? ` (từ ${ddmm(addDays(l.launch_date, -7))})` : ''}`
+                : l.launch_date ? `ra mắt ${ddmm(l.launch_date)}, sau kỳ đang xem` : 'chưa có số bán'}{targetText(l)}</span></div>
+              <div style={{ gridArea: 'act' }}>{actions(l)}</div>
+            </div>
+          ))}
+        </div>
       )}
-      <div className="mem-caption">“Kèm đơn” = số phần món mới / số đơn bán lẻ cùng ngày. Doanh thu cả quán trước và sau ra mắt chỉ để tham khảo, không có nghĩa món mới là nguyên nhân.</div>
       {editing && <LaunchForm initial={editing === 'new' ? null : editing} data={data} date={date} onClose={() => setEditing(null)} onSaved={reload} />}
     </div>
   )
 }
 
-function LaunchCard({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
+/** ' · mục tiêu 30 phần/ngày, 1,5 tr/ngày' */
+function targetText(l: Launch): string {
+  const t = [l.target_qty_per_day ? `${num(l.target_qty_per_day)} phần/ngày` : '', l.target_revenue_per_day ? `${short(l.target_revenue_per_day)}/ngày` : ''].filter(Boolean)
+  return t.length ? ` · mục tiêu ${t.join(', ')}` : ''
+}
+
+const n1 = (x: number | null) => (x == null ? '—' : x.toLocaleString('vi-VN', { maximumFractionDigits: 1 }))
+
+function LaunchRow({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
   const { launch: l, result: r, error } = ev
+  const [open, setOpen] = useState(false)
   const v = r ? VERDICT[r.verdict] : null
-  const max = r ? Math.max(0, ...r.series.map((p) => p.qty)) : 0
-  const stat = (label: string, value: string, sub?: string) => (
-    <div style={{ minWidth: 0 }}><div className="mem-caption">{label}</div><div style={{ fontWeight: 850, fontSize: 17 }}>{value}</div>{sub && <div className="mem-caption">{sub}</div>}</div>
-  )
-  const n1 = (x: number | null) => (x == null ? '—' : x.toLocaleString('vi-VN', { maximumFractionDigits: 1 }))
+  const stat = (label: string, value: string, title: string) => <div title={title}><small>{label}</small><b>{value}</b></div>
   return (
-    <div className="stack" style={{ gap: 12, border: '1px solid var(--mem-line)', borderRadius: 14, padding: 16 }}>
-      <div className="spread" style={{ alignItems: 'flex-start' }}>
-        <div style={{ minWidth: 0 }}>
-          <div className="row" style={{ gap: 8 }}><b style={{ fontSize: 15 }}>{l.name}</b>{v && <span className={`mem-tag ${v.cls}`}>{v.label}</span>}</div>
-          <div className="mem-caption">Ra mắt {vnDate(l.launch_date)}{r ? ` · ngày thứ ${r.days}` : ''} · mã {l.item_codes.join(', ')}</div>
-        </div>
-        {actions}
+    <div className="rp-launch">
+      <div style={{ gridArea: 'name', minWidth: 0 }}>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}><b>{l.name}</b>{v && <span className={`mem-tag ${v.cls}`}>{v.label}</span>}</div>
+        <div className="mem-caption" title={`Mã ${l.item_codes.join(', ')}${l.note ? ` · ${l.note}` : ''}`}>Ra mắt {l.launch_date ? ddmm(l.launch_date) : '—'}{r ? ` · ngày ${r.days}` : ''} · mã {l.item_codes.join(', ')}{r?.hitDays7 != null ? ` · đạt mục tiêu ${r.hitDays7}/${r.days7} ngày` : ''}</div>
       </div>
       {!r ? (
-        <div className="alert bad" role="alert"><div><div className="t">Chưa tính được hiệu quả</div><div>{errText(error)}</div></div></div>
+        <div style={{ gridArea: 'nums' }} className="mem-caption" role="alert">Chưa tính được · {errText(error)}</div>
       ) : (
         <>
-          <div className="mem-grid-2" style={{ gap: 12 }}>
-            {stat('Phần/ngày: 7 ngày đầu → 7 ngày gần nhất', `${n1(r.qtyPerDayFirst7)} → ${n1(r.qtyPerDayLast7)}`, `Tổng ${num(r.qtyTotal)} phần · ${short(r.revenueTotal)}`)}
-            {stat('Tỉ lệ kèm đơn (7 ngày gần nhất)', r.attachLast7 == null ? '—' : pct(r.attachLast7), r.attachFirst7 == null ? undefined : `7 ngày đầu ${pct(r.attachFirst7)}`)}
-            {stat('Hạng doanh thu 7 ngày', r.rankLast7 == null ? '—' : `#${r.rankLast7}`, r.shareLast7 == null ? undefined : `${pct(r.shareLast7)} doanh thu bán lẻ`)}
-            {stat('So với mục tiêu', r.vsTarget == null ? '—' : pct(r.vsTarget), l.target_qty_per_day ? `Mục tiêu ${num(l.target_qty_per_day)} phần/ngày` : 'Chưa đặt mục tiêu')}
+          <div className="rp-n3" style={{ gridArea: 'nums' }}>
+            {stat('Phần/ngày', n1(r.qtyPerDayLast7), `7 ngày gần nhất. 7 ngày đầu: ${n1(r.qtyPerDayFirst7)} · tổng ${num(r.qtyTotal)} phần, ${short(r.revenueTotal)}${r.rankLast7 != null ? ` · hạng #${r.rankLast7}` : ''}`)}
+            {stat('Kèm đơn', r.attachLast7 == null ? '—' : pct(r.attachLast7), `Số phần món mới / số đơn bán lẻ cùng ngày (7 ngày gần nhất)${r.attachFirst7 != null ? ` · 7 ngày đầu ${pct(r.attachFirst7)}` : ''}`)}
+            {stat('Mục tiêu', r.vsTargetAll == null ? '—' : pct(Math.round(r.vsTargetAll * 100) / 100),
+              r.vsTargetAll == null ? 'Chưa đặt mục tiêu: đánh giá theo hạng doanh thu và tỉ lệ kèm đơn'
+                : `TB 7 ngày gần nhất so với mục tiêu${targetText(l)}${r.hitDays7 != null ? ` · đạt ${r.hitDays7}/${r.days7} ngày` : ''}`)}
           </div>
-          {r.series.length > 0 && (
-            <div>
-              <div className="bars" style={{ height: 70, gap: 2 }} role="img" aria-label={`Số phần bán mỗi ngày của ${l.name}`}>
-                {r.series.map((p) => (
-                  <div key={p.date} className="col" title={`${weekday(p.date)} ${ddmm(p.date)}: ${num(p.qty)} phần · ${short(p.revenue)}${p.attach == null ? '' : ` · kèm ${pct(p.attach)} đơn`}`}>
-                    <div className="pair"><div className="b rev" style={{ width: '80%', maxWidth: 14, height: max ? `${(p.qty / max) * 100}%` : 0 }} /></div>
-                  </div>
-                ))}
-              </div>
-              <div className="spread mem-caption"><span>{ddmm(r.series[0].date)}</span><span>Số phần/ngày</span><span>{ddmm(r.series[r.series.length - 1].date)}</span></div>
-            </div>
-          )}
-          {r.reasons.length > 0 && <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          <div style={{ gridArea: 'spark' }}>
+            <Sparkline values={r.series.map((p) => p.qty)} title={r.series.length ? `Số phần/ngày ${ddmm(r.series[0].date)}–${ddmm(r.series[r.series.length - 1].date)}` : undefined} />
+          </div>
+          <div style={{ gridArea: 'why', fontSize: 12.5, color: '#4a5d55', minWidth: 0 }} title={r.reasons.join('\n')}>
+            {r.reasons[0] ?? ''}
+            <button className="rp-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? 'Thu gọn' : 'Theo ngày'}</button>
+            {open && <ul style={{ margin: '2px 0 0', paddingLeft: 16 }}>{r.reasons.slice(1).map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          </div>
         </>
       )}
+      <div style={{ gridArea: 'act' }}>{actions}</div>
+      {open && r && <div style={{ gridColumn: '1 / -1' }}><DayTable r={r} l={l} /></div>}
     </div>
+  )
+}
+
+/** Từng ngày (14 ngày gần nhất): số phần, doanh thu, % mục tiêu, đạt hay không. */
+function DayTable({ r, l }: { r: LaunchResult; l: Launch }) {
+  const rows = r.series.slice(-14).reverse()
+  const tq = l.target_qty_per_day ?? null, tr = l.target_revenue_per_day ?? null
+  if (!rows.length) return null
+  return (
+    <div className="table-wrap" style={{ marginTop: 4 }}><table className="tbl keep" style={{ fontSize: 12 }}>
+      <thead><tr><th>Ngày</th><th className="num">Phần</th><th className="num">Doanh thu</th>
+        {tq != null && <th className="num">% mục tiêu phần</th>}{tr != null && <th className="num">% mục tiêu DT</th>}
+        {(tq != null || tr != null) && <th>Kết quả</th>}</tr></thead>
+      <tbody>{rows.map((p) => (
+        <tr key={p.date}>
+          <td style={{ whiteSpace: 'nowrap' }}>{weekdayShort(p.date)} {ddmm(p.date)}</td>
+          <td className="num">{num(p.qty)}</td>
+          <td className="num">{short(p.revenue)}</td>
+          {tq != null && <td className="num">{pct(Math.round((p.qty / tq) * 100) / 100)}</td>}
+          {tr != null && <td className="num">{pct(Math.round((p.revenue / tr) * 100) / 100)}</td>}
+          {(tq != null || tr != null) && <td>{p.hit == null ? <span className="mem-caption">chưa có số</span> : p.hit
+            ? <span className="mem-tag mem-tag-success">Đạt</span> : <span className="mem-tag mem-tag-danger">Chưa đạt</span>}</td>}
+        </tr>
+      ))}</tbody>
+    </table></div>
   )
 }
 
@@ -152,6 +168,7 @@ function LaunchForm({ initial, data, date, onClose, onSaved }: { initial: Launch
   const [launchDate, setLaunchDate] = useState(initial?.launch_date ?? '')
   const [codes, setCodes] = useState<string[]>(initial?.item_codes ?? [])
   const [target, setTarget] = useState(initial?.target_qty_per_day != null ? String(initial.target_qty_per_day) : '')
+  const [targetRev, setTargetRev] = useState(initial?.target_revenue_per_day != null ? String(initial.target_revenue_per_day) : '')
   const [note, setNote] = useState(initial?.note ?? '')
   const [active, setActive] = useState(initial?.is_active ?? true)
   const [q, setQ] = useState('')
@@ -179,19 +196,27 @@ function LaunchForm({ initial, data, date, onClose, onSaved }: { initial: Launch
     return opts.filter((o) => !codes.includes(o.code) && (!s || o.code.toLowerCase().includes(s) || o.name.toLowerCase().includes(s))).slice(0, 40)
   }, [opts, q, codes])
 
+  // Món mới trên D5 khớp tên đang gõ (gợi ý; để trống mã thì hệ thống tự gắn khi món xuất hiện)
+  const suggest = useMemo(() => {
+    if (name.trim().length < 3 || !data.items.length) return null
+    let from = data.items[0].sale_date
+    for (const r of data.items) if (r.sale_date < from) from = r.sale_date
+    return matchLaunch({ name, launch_date: launchDate || null, created_at: initial?.created_at ?? new Date().toISOString() }, itemCatalog(data.items), from)
+  }, [name, launchDate, data.items, initial?.created_at])
   const toggle = (c: string) => setCodes((x) => (x.includes(c) ? x.filter((y) => y !== c) : [...x, c]))
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!name.trim()) return setErr('Hãy nhập tên sản phẩm.')
-    if (!launchDate) return setErr('Hãy chọn ngày ra mắt.')
-    if (launchDate > today()) return setErr('Ngày ra mắt không được sau hôm nay.')
-    if (!codes.length) return setErr('Hãy chọn ít nhất một mã món.')
     const t = target.trim() ? Number(target.replace(',', '.')) : null
     if (t != null && (!Number.isFinite(t) || t <= 0)) return setErr('Mục tiêu phần/ngày phải là số lớn hơn 0.')
+    // Doanh thu: cho gõ 1500000, 1.500.000 hoặc 1,5tr
+    const rv = targetRev.trim().toLowerCase().replace(/\s/g, '')
+    const tr = !rv ? null : /tr$|triệu$/.test(rv) ? Number(rv.replace(/(tr|triệu)$/, '').replace(',', '.')) * 1e6 : /k$/.test(rv) ? Number(rv.slice(0, -1).replace(',', '.')) * 1e3 : Number(rv.replace(/[.,]/g, ''))
+    if (tr != null && (!Number.isFinite(tr) || tr <= 0)) return setErr('Mục tiêu doanh thu/ngày phải là số lớn hơn 0 (ví dụ 1500000 hoặc 1,5tr).')
     setBusy(true); setErr('')
     try {
-      await saveLaunch({ id: initial?.id, name: name.trim(), launch_date: launchDate, item_codes: codes, target_qty_per_day: t, note: note.trim(), is_active: active })
+      await saveLaunch({ id: initial?.id, name: name.trim(), launch_date: launchDate || null, item_codes: codes, target_qty_per_day: t, target_revenue_per_day: tr, note: note.trim(), is_active: active })
       toast('Đã lưu sản phẩm mới'); onSaved(); onClose()
     } catch (e2) { setErr(errText(e2)) } finally { setBusy(false) }
   }
@@ -201,15 +226,19 @@ function LaunchForm({ initial, data, date, onClose, onSaved }: { initial: Launch
       <form className="stack" onSubmit={(e) => void submit(e)}>
         <div className="form-grid">
           <div className="field"><label htmlFor="ln-name">Tên sản phẩm</label><input id="ln-name" className="input" placeholder="Ví dụ: Xôi mặn đặc biệt" value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <div className="field"><label htmlFor="ln-date">Ngày ra mắt</label><input id="ln-date" type="date" className="input" max={today()} value={launchDate} onChange={(e) => setLaunchDate(e.target.value)} /></div>
+          <div className="field"><label htmlFor="ln-date">Ngày ra mắt (để trống = ngày bán đầu tiên)</label><input id="ln-date" type="date" className="input" max={today()} value={launchDate} onChange={(e) => setLaunchDate(e.target.value)} /></div>
         </div>
         <div className="field">
-          <span className="lbl">Mã món trên iPOS</span>
+          <span className="lbl">Mã món trên iPOS (không bắt buộc)</span>
+          {!codes.length && (suggest
+            ? <div className="alert" style={{ padding: '6px 10px' }}>Khớp tên trên D5: <b>{suggest.codes.map((c, i) => `${c} · ${suggest.names[i]}`).join('; ')}</b> (bán từ {vnDate(suggest.firstSeen)}).
+                <button type="button" className="mem-btn mem-btn-sm" style={{ marginLeft: 8 }} onClick={() => setCodes(suggest.codes)}>Dùng mã này</button></div>
+            : <span className="mem-caption">Để trống được: khi món mới có tên khớp xuất hiện trên D5, mã sẽ được tự gắn.</span>)}
           {codes.length > 0 ? (
             <div className="chip-row">{codes.map((c) => (
               <button type="button" key={c} className="chip on" onClick={() => toggle(c)} aria-label={`Bỏ ${c}`}>{c}{byCode.get(c)?.name ? ` · ${byCode.get(c)!.name}` : ''} ✕</button>
             ))}</div>
-          ) : <span className="mem-caption">Chưa chọn mã nào. Một sản phẩm có thể gồm nhiều mã (ví dụ size nhỏ, size lớn).</span>}
+          ) : null}
           <input className="input" placeholder="Tìm theo tên hoặc mã món" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm món" />
           <div className="chip-row" style={{ maxHeight: 190, overflowY: 'auto', padding: 2 }}>
             {shown.map((o) => (
@@ -222,7 +251,8 @@ function LaunchForm({ initial, data, date, onClose, onSaved }: { initial: Launch
           <span className="mem-caption">Món bắt đầu bán trong 45 ngày gần nhất được đưa lên đầu.</span>
         </div>
         <div className="form-grid">
-          <div className="field"><label htmlFor="ln-target">Mục tiêu phần/ngày (không bắt buộc)</label><input id="ln-target" className="input" inputMode="decimal" placeholder="Ví dụ: 30" value={target} onChange={(e) => setTarget(e.target.value)} /></div>
+          <div className="field"><label htmlFor="ln-target">Mục tiêu phần/ngày</label><input id="ln-target" className="input" inputMode="decimal" placeholder="Ví dụ: 30" value={target} onChange={(e) => setTarget(e.target.value)} /></div>
+          <div className="field"><label htmlFor="ln-target-rev">Mục tiêu doanh thu/ngày</label><input id="ln-target-rev" className="input" placeholder="Ví dụ: 1,5tr" value={targetRev} onChange={(e) => setTargetRev(e.target.value)} /></div>
           <label className="row" style={{ cursor: 'pointer', alignSelf: 'end', minHeight: 40 }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Đang theo dõi</label>
         </div>
         <div className="field"><label htmlFor="ln-note">Ghi chú</label><textarea id="ln-note" className="input" placeholder="Giá bán, chương trình kèm theo, kênh đẩy..." value={note} onChange={(e) => setNote(e.target.value)} /></div>

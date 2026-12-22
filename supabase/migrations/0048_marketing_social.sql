@@ -1,5 +1,5 @@
 -- =====================================================================
--- 0042_marketing_social.sql  |  MARKETING · CHỈ SỐ SOCIAL MEDIA
+-- 0048_marketing_social.sql  |  MARKETING · CHỈ SỐ SOCIAL MEDIA
 -- Chỉ THÊM bảng và quyền. Chạy lại nhiều lần vẫn an toàn.
 -- Marketing là cấp thương hiệu (không theo chi nhánh), nên không lọc can_access_branch.
 --   mkt_social_accounts : các kênh/trang (Fanpage, Instagram, TikTok, YouTube, Zalo OA...)
