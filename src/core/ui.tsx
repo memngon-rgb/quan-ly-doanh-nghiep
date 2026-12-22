@@ -29,6 +29,8 @@ export function errText(e: unknown): string {
   const m = e instanceof Error ? e.message : typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e)
   if (/row-level security|permission denied/i.test(m)) return 'Bạn không có quyền thực hiện thao tác này.'
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Mất kết nối mạng. Hãy thử lại.'
+  const t = /Could not find the table 'public\.(\w+)'/i.exec(m)
+  if (t) return `Chưa tạo bảng ${t[1]} trên Supabase. Chủ cần mở Supabase → SQL Editor, dán file supabase/run_marketing_all.sql (hoặc file migration tạo bảng này) rồi bấm Run.`
   return m
 }
 
