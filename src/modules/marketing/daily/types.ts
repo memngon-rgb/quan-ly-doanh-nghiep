@@ -105,6 +105,8 @@ export interface ProductReport {
   chainPct7: number | null
   rows: ProductRow[]      // chỉ kênh bán lẻ, sắp theo revenue7 giảm dần
   top: ProductRow[]; rising: ProductRow[]; falling: ProductRow[]; weak: ProductRow[]; fresh: ProductRow[]
+  /** Món đã ngưng bán (không bán phần nào STOP_DAYS ngày gần nhất): ẩn khỏi các danh sách trên */
+  stopped: { code: string; name: string; lastSeen: string | null }[]
 }
 
 /** hit: ngày đó đạt mọi mục tiêu đã đặt (null = chưa đặt mục tiêu hoặc ngày chưa có số bán lẻ) */
