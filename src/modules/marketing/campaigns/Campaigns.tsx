@@ -3,6 +3,7 @@ import { useAuth } from '../../../core/auth'
 import { addDays, num, pct, short, today, vnDate } from '../../../core/format'
 import { Empty, ErrorBox, Loading, Modal, PageHead, errText, useAsync, useToast } from '../../../core/ui'
 import { C_CUR, C_PREV, GroupBars, Legend, type BarGroup } from '../daily/charts'
+import D5Check from '../daily/D5Check'
 import { ddmm, signedPct, signedShort, toneColor, weekdayShort } from '../daily/Launches'
 import { itemCatalog, matchLaunch } from '../daily/launchMatch'
 import type { ItemDay, Launch } from '../daily/types'
@@ -77,6 +78,7 @@ export default function Campaigns() {
   return (
     <div className="stack dense">
       <PageHead title="Deal & món mới" sub={`So với TB 4 tuần cùng thứ trước khi bắt đầu, không tính B2B.${upTo ? ` Số kênh đến ${ddmm(upTo)}, số món đến ${itemsTo ? ddmm(itemsTo) : '—'}. Tự cập nhật khi iPOS có số mới.` : ''}`} />
+      <D5Check />
       <div className="spread">
         <div className="chip-row rp-chips">
           {shops.length > 1 && [{ id: '', name: 'Tất cả' }, ...shops].map((b) => (

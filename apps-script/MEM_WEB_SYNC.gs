@@ -1,7 +1,12 @@
 /**
  * MEM_WEB_SYNC.gs — đưa doanh thu D5 lên web Mềm Workspace
  * (Supabase cvzbpqhncnygmdndliks, bảng fin_daily_sales, fin_daily_channels, fin_daily_payments
- *  và fin_hourly_sales — doanh thu theo giờ, cần chạy migration 0050_hourly_sales.sql trước).
+ *  fin_hourly_sales — theo giờ, cần 0050_hourly_sales.sql; fin_item_sales — theo món;
+ *  fin_d05_lines — TỪNG DÒNG của D5, cần 0054_d05_day_du.sql).
+ *
+ * QUY TẮC: LẤY ĐỦ D5. Một ngày chỉ được đánh dấu xong khi CẢ 6 phần (ngày, kênh, PTTT, giờ, món, từng dòng)
+ * đã ghi, đọc lại và khớp tổng D5. Thiếu phần nào thì ghi log "THIẾU", tự thử lại sau 6 giờ trong 7 ngày,
+ * và trang Marketing hiện cảnh báo ngày thiếu. Cột lạ iPOS mới thêm được giữ ở fin_d05_lines.extra.
  *
  * Đây là TỆP MỚI, không sửa hàm cũ nào. Không tạo trigger mới:
  * thêm đúng 1 dòng vào cuối hàm memOS2_runV04 (trigger 15 phút đang chạy):
@@ -29,7 +34,8 @@
  *   discount của kênh = Giảm giá + Chiết khấu (giống B03)
  *   PTTT = cột "PTTT" giữ nguyên tên (Tiền mặt, Momo QR đa năng, Grab Moca…), cộng "Tổng tiền", đếm hoá đơn
  *     (đã đối chiếu với báo cáo PTTT iPOS ngày 13–14/12/2026: khớp từng đồng, từng hoá đơn)
- *   Không đọc, không ghi "Tên khách" và "Số điện thoại".
+ *   Không ghi "Tên khách" và "Số điện thoại"; dãy số giống số điện thoại trong ghi chú được che.
+ *   món = cộng theo Nguồn + Mã hàng; dòng không có mã vẫn giữ, mã là KHONG_MA:<tên món>
  *
  * Theo giờ (fin_hourly_sales, chỉ THÊM, không bao giờ làm hỏng phần ghi theo ngày):
  *   giờ của dòng = giờ trong cột "Ngày" ('dd/mm/yyyy HH:mm[:ss]'); nếu cột đó không có giờ thì thử cột
@@ -46,6 +52,9 @@ var MEMWEB = {
   TZ: 'Asia/Ho_Chi_Minh',
   SO_NGAY_QUET: 7,   // mỗi lượt xem lại 7 ngày gần nhất, ngày nào có file mới thì ghi
   NGUON: 'd05',
+  LOG: 'WEB_DA_GHI_V2',    // đổi tên khoá này = ghi lại 7 ngày gần nhất theo quy tắc mới
+  SO_NGAY_MOI_LUOT: 2,     // tối đa số ngày ghi trong 1 lượt trigger, tránh quá giờ chạy
+  THU_LAI_GIO: 6,          // ngày còn thiếu phần: thử lại sau số giờ này
 };
 
 // ---------------- bật / tắt ----------------
@@ -56,19 +65,22 @@ function memWEB_tat() { PropertiesService.getScriptProperties().setProperty('SB_
 function memWEB_tuDong() {
   var p = PropertiesService.getScriptProperties();
   if (p.getProperty('SB_WEB_BAT') !== '1' || !p.getProperty('SB_WEB_KEY')) return;
-  var log = JSON.parse(p.getProperty('WEB_DA_GHI') || '{}');
-  var homNay = memWEB_homNay_();
-  for (var k = 1; k <= MEMWEB.SO_NGAY_QUET; k++) {
+  var log = JSON.parse(p.getProperty(MEMWEB.LOG) || '{}');
+  var homNay = memWEB_homNay_(), daGhi = 0, bayGio = new Date().getTime();
+  for (var k = 1; k <= MEMWEB.SO_NGAY_QUET && daGhi < MEMWEB.SO_NGAY_MOI_LUOT; k++) {
     var ngay = memWEB_congNgay_(homNay, -k);
     var f = memWEB_timFile_(ngay);
-    if (!f || log[ngay] === f.getName()) continue; // chưa có file, hoặc file này đã ghi rồi
+    if (!f || log[ngay] === f.getName()) continue; // chưa có file, hoặc file này đã ghi ĐỦ rồi
+    var cu = String(log[ngay] || '').split('|'); // 'THIEU|<lúc thử>|<tên file>'
+    if (cu[0] === 'THIEU' && cu[2] === f.getName() && bayGio - Number(cu[1]) < MEMWEB.THU_LAI_GIO * 3600000) continue;
     var kq = memWEB_ghiNgay_(ngay, f);
+    daGhi++;
     console.log(kq.msg);
-    if (kq.ok) log[ngay] = f.getName();
+    log[ngay] = kq.ok ? f.getName() : 'THIEU|' + bayGio + '|' + f.getName();
   }
   var keys = Object.keys(log).sort();
   while (keys.length > 60) delete log[keys.shift()];
-  p.setProperty('WEB_DA_GHI', JSON.stringify(log));
+  p.setProperty(MEMWEB.LOG, JSON.stringify(log));
 }
 
 // ---------------- chạy tay ----------------
@@ -161,7 +173,11 @@ function memWEB_ghiNgay_(ngay, file) {
     if (sai.length) return { ok: false, msg: 'D5 ' + ngay + ' đã ghi nhưng đọc lại thấy lệch: ' + sai.join('; ') };
 
     var tom = tenCH.map(function (ten) { return ten.split('-').pop().trim() + ' ' + memWEB_tien_(t.stores[ten].revenue) + ' / ' + t.stores[ten].orders + ' HĐ'; });
-    return { ok: true, msg: 'D5 ' + ngay + ' đã lên web: ' + tom.join(' · ') + ' (đọc lại khớp)' + memWEB_ghiGio_(ngay, t, idCH) };
+    var phan = [memWEB_ghiGio_(ngay, t, idCH), memWEB_ghiMon_(ngay, t, idCH), memWEB_ghiDong_(ngay, t, idCH)];
+    var thieu = phan.filter(function (x) { return !x.ok; });
+    var duoi = phan.map(function (x) { return x.msg; }).join('');
+    if (thieu.length) duoi += ' · THIẾU ' + thieu.length + ' phần, sẽ tự thử lại';
+    return { ok: !thieu.length, msg: 'D5 ' + ngay + ' đã lên web: ' + tom.join(' · ') + ' (đọc lại khớp)' + duoi };
   } catch (e) {
     return { ok: false, msg: 'D5 ' + ngay + ' lỗi, chưa ghi lên web: ' + e };
   }
@@ -185,16 +201,103 @@ function memWEB_ghiGio_(ngay, t, idCH) {
         rows.push({ branch_id: idCH[ten], sale_date: ngay, hour: +h, channel: ch, orders: o.orders, net: Math.round(o.net) });
       }
     }
-    if (!ids.length) return '';
+    if (!ids.length) return { ok: true, msg: '' };
     memWEB_req_('delete', 'fin_hourly_sales?sale_date=eq.' + ngay + '&branch_id=in.(' + ids.join(',') + ')', null, 'return=minimal');
-    if (!gio.ok) return ' · theo giờ: bỏ qua (' + gio.note + ')';
+    if (!gio.ok) return { ok: false, msg: ' · theo giờ: bỏ qua (' + gio.note + ')' };
     memWEB_upsert_('fin_hourly_sales', 'branch_id,sale_date,hour,channel', rows);
-    return ' · theo giờ: ' + rows.length + ' dòng' + (gio.note ? ' (' + gio.note + ')' : '');
+    var loi = memWEB_doiChieu_('fin_hourly_sales', 'net', 'hour,channel', ngay, idCH, memWEB_tongCH_(rows, 'net'));
+    return { ok: !loi, msg: ' · theo giờ: ' + (loi || rows.length + ' dòng' + (gio.note ? ' (' + gio.note + ')' : '')) };
   } catch (e) {
     var m = String(e);
-    if (m.indexOf('PGRST205') >= 0 || m.indexOf('42P01') >= 0) return ' · theo giờ: chưa có bảng fin_hourly_sales (chạy migration 0050)';
-    return ' · theo giờ: lỗi, chưa ghi (' + m.slice(0, 200) + ')';
+    if (m.indexOf('PGRST205') >= 0 || m.indexOf('42P01') >= 0) return { ok: false, msg: ' · theo giờ: chưa có bảng fin_hourly_sales (chạy migration 0050)' };
+    return { ok: false, msg: ' · theo giờ: lỗi, chưa ghi (' + m.slice(0, 200) + ')' };
   }
+}
+
+/** Số món theo Nguồn + Mã hàng (fin_item_sales): tổng tiền món của từng cửa hàng phải bằng doanh thu ngày. */
+function memWEB_ghiMon_(ngay, t, idCH) {
+  return memWEB_ghiPhan_('theo món', 'fin_item_sales', 'branch_id,sale_date,source,item_code', 'revenue', 'source,item_code', ngay, t, idCH, function (ten, id) {
+    var ms = t.stores[ten].mon, out = [];
+    for (var k in ms) out.push({ branch_id: id, sale_date: ngay, source: ms[k].source, item_code: ms[k].code, item_name: ms[k].name, qty: Math.round(ms[k].qty * 1000) / 1000, revenue: Math.round(ms[k].revenue) });
+    return out;
+  }, '0038');
+}
+
+/** Từng dòng D5, đủ mọi cột trừ tên và số điện thoại khách (fin_d05_lines). */
+function memWEB_ghiDong_(ngay, t, idCH) {
+  return memWEB_ghiPhan_('từng dòng', 'fin_d05_lines', 'branch_id,sale_date,line_no', 'net', 'line_no', ngay, t, idCH, function (ten, id) {
+    return t.stores[ten].dong.map(function (d, i) { d.branch_id = id; d.sale_date = ngay; d.line_no = i + 1; return d; });
+  }, '0054');
+}
+
+/** Xoá rồi ghi lại một phần của ngày, đọc lại đối chiếu số dòng và tổng tiền. Không ném lỗi. */
+function memWEB_ghiPhan_(nhan, bang, khoa, cotTien, thuTu, ngay, t, idCH, taoDong, migration) {
+  try {
+    var rows = [], ids = [], lech = [];
+    for (var ten in idCH) {
+      var r = taoDong(ten, idCH[ten]), tong = 0;
+      r.forEach(function (x) { tong += x[cotTien]; });
+      if (Math.abs(tong - t.stores[ten].revenue) > r.length) lech.push(ten + ' ' + tong + 'đ khác ' + t.stores[ten].revenue + 'đ'); // cho phép lệch do làm tròn từng dòng
+      rows = rows.concat(r); ids.push(idCH[ten]);
+    }
+    if (lech.length) return { ok: false, msg: ' · ' + nhan + ': lệch, chưa ghi (' + lech.join('; ') + ')' };
+    memWEB_req_('delete', bang + '?sale_date=eq.' + ngay + '&branch_id=in.(' + ids.join(',') + ')', null, 'return=minimal');
+    memWEB_upsert_(bang, khoa, rows);
+    var loi = memWEB_doiChieu_(bang, cotTien, thuTu, ngay, idCH, memWEB_tongCH_(rows, cotTien));
+    return { ok: !loi, msg: ' · ' + nhan + ': ' + (loi || rows.length + ' dòng') };
+  } catch (e) {
+    var m = String(e);
+    if (m.indexOf('PGRST205') >= 0 || m.indexOf('42P01') >= 0) return { ok: false, msg: ' · ' + nhan + ': chưa có bảng ' + bang + ' (chạy migration ' + migration + ')' };
+    return { ok: false, msg: ' · ' + nhan + ': lỗi (' + m.slice(0, 200) + ')' };
+  }
+}
+
+function memWEB_tongCH_(rows, cot) {
+  var o = {};
+  rows.forEach(function (r) { var x = o[r.branch_id] || (o[r.branch_id] = { n: 0, tong: 0 }); x.n++; x.tong += r[cot]; });
+  return o;
+}
+/** Đọc lại từ web (từng trang 1000 dòng) và so số dòng + tổng tiền từng chi nhánh. Khớp → '' */
+function memWEB_doiChieu_(bang, cot, thuTu, ngay, idCH, mong) {
+  var sai = [];
+  for (var ten in idCH) {
+    var n = 0, tong = 0, trang;
+    do {
+      trang = memWEB_get_(bang + '?sale_date=eq.' + ngay + '&branch_id=eq.' + idCH[ten] + '&select=' + cot + '&order=' + thuTu + '&limit=1000&offset=' + n);
+      trang.forEach(function (r) { tong += Number(r[cot]); });
+      n += trang.length;
+    } while (trang.length === 1000);
+    var w = mong[idCH[ten]] || { n: 0, tong: 0 };
+    if (n !== w.n || Math.abs(tong - w.tong) >= 1) sai.push(ten + ' web ' + n + ' dòng/' + tong + 'đ, D5 ' + w.n + ' dòng/' + w.tong + 'đ');
+  }
+  return sai.length ? 'ĐỌC LẠI LỆCH ' + sai.join('; ') : '';
+}
+
+/** Cột D5 (đã bỏ dấu) → cột fin_d05_lines. s = chữ, n = số, t = ghi chú (che số điện thoại). */
+var MEMWEB_COT = {
+  'pos id': ['pos_id', 's'], 'ma hang': ['item_code', 's'], 'ten hang': ['item_name', 's'], 'nhom mon': ['item_group', 's'], 'loai mon': ['item_type', 's'],
+  'ma combo': ['combo_code', 's'], 'pttt': ['pay_method', 's'], 'nguon': ['channel', 's'], 'khu vuc': ['area', 's'], 'ban': ['table_name', 't'],
+  'hoa don': ['bill_id', 's'], 'so hoa don': ['bill_no', 's'], 'ngay': ['sold_at', 's'], 'gio': ['sold_time', 's'], 'so luong': ['qty', 'n'],
+  'don vi tinh': ['unit', 's'], 'gia': ['list_price', 'n'], 'gia ban': ['price', 'n'], 'thanh tien': ['gross', 'n'], 'giam gia': ['discount', 'n'],
+  'chiet khau': ['merchant_discount', 'n'], 'phi ho tro marketing': ['marketing_fee', 'n'], 'phieu giam gia': ['voucher', 'n'], 'phi dich vu': ['service_fee', 'n'],
+  'vat %': ['vat_rate', 'n'], 'thue': ['vat', 'n'], 'khau tru thue': ['withholding_tax', 'n'], 'giam gia vat': ['vat_discount', 'n'], 'phi ship': ['ship_fee', 'n'],
+  'tong tien (khong bao gom vat)': ['net_ex_vat', 'n'], 'hoa hong': ['commission', 'n'], 'tong tien (bao gom hoa hong)': ['net_with_commission', 'n'],
+  'ten ctkm': ['promo_name', 's'], 'ma voucher': ['voucher_code', 's'], 'so khach': ['guests', 'n'], 'tong tien': ['net', 'n'], 'nhan vien': ['staff', 's'],
+  'ghi chu mon': ['item_note', 't'], 'ghi chu hoa don': ['bill_note', 't'],
+};
+var MEMWEB_BO = ['cua hang', 'ten khach', 'so dien thoai']; // cửa hàng → branch_id; hai cột khách không đưa lên web
+function memWEB_che_(v) { return v.replace(/(^|[^0-9A-Za-z])(?:\+?84|0)(?:[\s.\-]?\d){8,10}(?!\d)/g, '$1[sđt]'); }
+function memWEB_dong_(row, head) {
+  var d = {}, extra = null;
+  for (var k in MEMWEB_COT) d[MEMWEB_COT[k][0]] = MEMWEB_COT[k][1] === 'n' ? 0 : '';
+  for (var i = 0; i < head.length; i++) {
+    var c = MEMWEB_COT[head[i]], v = row[i] === undefined || row[i] === null ? '' : String(row[i]).trim();
+    if (!head[i] || MEMWEB_BO.indexOf(head[i]) >= 0) continue;
+    if (!c) { if (v) { extra = extra || {}; extra[head[i]] = memWEB_che_(v); } continue; }
+    d[c[0]] = c[1] === 'n' ? (isFinite(parseFloat(v)) ? parseFloat(v) : 0) : c[1] === 't' ? memWEB_che_(v) : v;
+  }
+  d.extra = extra;
+  return d;
 }
 
 /**
@@ -229,7 +332,7 @@ function memWEB_gio_(v) {
 // ---------------- tính số từ D5 (hàm thuần, không gọi Google) ----------------
 function memWEB_tinh_(sheets, ngay) {
   var COT = {
-    store: 'cua hang', bill: 'hoa don', nguon: 'nguon', ngay: 'ngay', pttt: 'pttt',
+    store: 'cua hang', bill: 'hoa don', nguon: 'nguon', ngay: 'ngay', pttt: 'pttt', ma: 'ma hang', mon: 'ten hang', sl: 'so luong',
     gross: 'thanh tien', giam: 'giam gia', ck: 'chiet khau', mkt: 'phi ho tro marketing', phieu: 'phieu giam gia',
     thue: 'thue', ktt: 'khau tru thue', ggvat: 'giam gia vat', hh: 'hoa hong', khach: 'so khach', tong: 'tong tien',
   };
@@ -257,6 +360,10 @@ function memWEB_tinh_(sheets, ngay) {
       var pt = String(row[idx.pttt]).trim() || 'Khác';
       var py = s.pays[pt] || (s.pays[pt] = { orders: 0, amount: 0 });
       py.amount += n('tong');
+      s.dong.push(memWEB_dong_(row, head));
+      var tenMon = String(row[idx.mon] || '').trim(), ma = String(row[idx.ma] || '').trim() || 'KHONG_MA:' + (tenMon || '?');
+      var m = s.mon[ch + '|' + ma] || (s.mon[ch + '|' + ma] = { source: ch, code: ma, name: tenMon, qty: 0, revenue: 0 });
+      m.qty += n('sl'); m.revenue += n('tong');
       s.gross += n('gross'); s.discount += n('giam'); s.merchant_discount += n('ck'); s.marketing_fee += n('mkt');
       s.voucher += n('phieu'); s.withholding_tax += n('ktt'); s.vat_discount += n('ggvat'); s.commission += n('hh');
       s.vat += n('thue'); s.revenue += n('tong');
@@ -324,7 +431,7 @@ function memWEB_ktGio_(stores, tongCH, khongGio, khongGioDong, gioLoi) {
 
 function memWEB_rong_(laCH) {
   var o = laCH
-    ? { revenue: 0, orders: 0, guests: 0, gross: 0, discount: 0, merchant_discount: 0, marketing_fee: 0, voucher: 0, withholding_tax: 0, vat_discount: 0, commission: 0, vat: 0, channels: {}, pays: {}, hours: {}, khongGio: 0 }
+    ? { revenue: 0, orders: 0, guests: 0, gross: 0, discount: 0, merchant_discount: 0, marketing_fee: 0, voucher: 0, withholding_tax: 0, vat_discount: 0, commission: 0, vat: 0, channels: {}, pays: {}, mon: {}, dong: [], hours: {}, khongGio: 0 }
     : { orders: 0, guests: 0, commission: 0, discount: 0, withholding_tax: 0, net: 0, gross: 0 };
   return o;
 }
@@ -432,8 +539,8 @@ function memWEB_congNgay_(ngay, n) {
   return d.toISOString().slice(0, 10);
 }
 function memWEB_danhDau_(ngay, ten) {
-  var p = PropertiesService.getScriptProperties(), log = JSON.parse(p.getProperty('WEB_DA_GHI') || '{}');
-  log[ngay] = ten; p.setProperty('WEB_DA_GHI', JSON.stringify(log));
+  var p = PropertiesService.getScriptProperties(), log = JSON.parse(p.getProperty(MEMWEB.LOG) || '{}');
+  log[ngay] = ten; p.setProperty(MEMWEB.LOG, JSON.stringify(log));
 }
 function memWEB_tien_(v) { return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + 'đ'; }
 
@@ -441,5 +548,5 @@ function memWEB_tien_(v) { return String(Math.round(v)).replace(/\B(?=(\d{3})+(?
  * Nếu gặp lỗi 42501 (thiếu quyền), chạy 1 lần trong SQL Editor của project WEB:
  *   grant select on public.branches to service_role;
  *   grant select, insert, update on public.fin_daily_sales, public.fin_daily_channels, public.fin_daily_payments to service_role;
- *   grant select, insert, update, delete on public.fin_hourly_sales to service_role;   -- 0050 đã có sẵn dòng này
+ *   grant select, insert, update, delete on public.fin_hourly_sales, public.fin_item_sales, public.fin_d05_lines to service_role;   -- 0050, 0054 đã có sẵn
  */

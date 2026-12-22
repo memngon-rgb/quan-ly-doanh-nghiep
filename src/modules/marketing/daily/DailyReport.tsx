@@ -8,6 +8,7 @@ import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } fro
 import { buildHourReport } from './hours'
 import HoursSection from './HoursSection'
 import { buildDrinkReport } from './drinks'
+import D5Check from './D5Check'
 import DrinkSection from './DrinkSection'
 import { buildSocialReport } from './social'
 import SocialSection from './SocialSection'
@@ -540,6 +541,7 @@ export default function DailyReport() {
   return (
     <div className="stack dense">
       {head}
+      <D5Check />
       {body}
       {copyText != null && (
         <Modal title="Chép báo cáo" onClose={() => setCopyText(null)}>
