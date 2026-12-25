@@ -1,0 +1,19 @@
+{
+  "name": "mem-zalo-worker",
+  "private": true,
+  "type": "module",
+  "description": "Đọc nhóm Zalo của chủ tiệm, ghi lên Mềm Workspace, cuối ngày AI tổng hợp chăm sóc khách hàng",
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "metrics": "node --env-file=.env src/summary-cli.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.6"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "qrcode-terminal": "^0.12.0",
+    "zca-js": "^2.4.0"
+  }
+}

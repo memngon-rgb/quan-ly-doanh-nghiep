@@ -94,7 +94,10 @@ export function GroupBars({ groups, height = 240, fmt = short, ariaLabel, emptyI
               const totalW = bw * g.bars.length + (g.bars.length - 1) * 2
               const bx = x0 + (gw - totalW) / 2
               const hiV = Math.max(0, ...g.bars.map((b) => Math.max(b.v ?? 0, b.ghost ?? 0)), g.tick ?? 0)
-              const showLabel = g.hl || on || i % every === 0
+              // nhãn trục: luôn hiện nhóm nổi bật, bỏ nhãn thường nằm sát nó để không đè chữ
+              const showLabel = g.hl || on || (i % every === 0 && (hlIdx < 0 || Math.abs(i - hlIdx) >= every))
+              // nhãn trên cột: chỉ hiện hết khi cột đủ rộng, không thì chỉ nhóm nổi bật / đang trỏ
+              const topFits = g.top != null && g.top.length * 6.6 + 4 <= gw
               return (
                 <g key={g.key}>
                   {(on || g.hl) && <rect x={x0 + 1} y={padT - 16} width={gw - 2} height={ph + 16} rx={6} fill={g.hl && !on ? '#f4f8f3' : C_HOVER} />}
@@ -112,7 +115,7 @@ export function GroupBars({ groups, height = 240, fmt = short, ariaLabel, emptyI
                   {g.tick != null && g.tick > 0 && (
                     <line x1={bx - 3} x2={bx + totalW + 3} y1={y(g.tick)} y2={y(g.tick)} stroke={C_AVG} strokeWidth={2} strokeLinecap="round" opacity={0.75} />
                   )}
-                  {g.top && (g.showTop || g.hl || on) && (
+                  {g.top && ((g.showTop && topFits) || g.hl || on) && (
                     <text x={x0 + gw / 2} y={y(hiV) - 5} textAnchor="middle" fontSize={11} fontWeight={800} fill={C_AVG}>{g.top}</text>
                   )}
                   {showLabel && (
