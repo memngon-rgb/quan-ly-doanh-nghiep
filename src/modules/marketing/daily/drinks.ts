@@ -63,6 +63,9 @@ export interface DrinkReport {
   aov: number | null
   daily: DrinkPoint[]   // 28 ngày đến `to`
   weekly: DrinkPoint[]  // 12 tuần đến tuần chứa `to`
+  /** 6 tháng đến tháng chứa `to` (tháng cuối tính đến `to`). change = chênh điểm so tháng trước;
+   *  tháng chưa trọn so với cùng số ngày đầu tháng trước (vd 1–17/12 so 1–17/11) để công bằng. */
+  monthly: (DrinkPoint & { change: number | null; cmpLabel: string })[]
   channels: DrinkChannel[]
   items: DrinkItem[]
 }
@@ -150,6 +153,28 @@ export function buildDrinkReport(items: ItemDay[], channels: ChannelDay[], P: Pe
   }
   while (weekly.length && weekly[0].days === 0) weekly.shift()
 
+  const monthly: DrinkReport['monthly'] = []
+  const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`
+  const lastDay = (y: number, m: number) => new Date(y, m, 0).getDate()
+  const [ty, tm, td] = to.split('-').map(Number)
+  for (let k = 5; k >= 0; k--) {
+    const t = new Date(ty, tm - 1 - k, 1), y = t.getFullYear(), m = t.getMonth() + 1
+    const ms = `${ym(y, m)}-01`
+    const full = k > 0 || td === lastDay(y, m)
+    const me = k === 0 ? to : `${ym(y, m)}-${String(lastDay(y, m)).padStart(2, '0')}`
+    const p = sum(ms, me)
+    const q = new Date(y, m - 2, 1), py = q.getFullYear(), pm = q.getMonth() + 1
+    const pe = full ? lastDay(py, pm) : Math.min(td, lastDay(py, pm))
+    const pp = sum(`${ym(py, pm)}-01`, `${ym(py, pm)}-${String(pe).padStart(2, '0')}`)
+    const fair = pp.days >= 0.5 * Math.max(1, p.days)
+    monthly.push({
+      ...p, key: ms, label: `T${m}`,
+      change: p.per100 != null && pp.per100 != null && fair ? p.per100 - pp.per100 : null,
+      cmpLabel: full ? `T${pm}` : `1–${pe}/${pm}`,
+    })
+  }
+  while (monthly.length && monthly[0].days === 0) monthly.shift()
+
   const chSum = (key: string, a: string, b: string) => {
     let cups = 0, orders = 0
     for (let d = a; d <= b; d = addDays(d, 1)) {
@@ -187,6 +212,6 @@ export function buildDrinkReport(items: ItemDay[], channels: ChannelDay[], P: Pe
     revenue, revenueShare: itemRev > 0 ? revenue / itemRev : null,
     prevPer100: prev.days >= 0.5 * Math.max(1, cur.days) ? prev.per100 : null,
     delta: cur.per100 != null && prev.per100 != null && prev.days >= 0.5 * Math.max(1, cur.days) ? cur.per100 - prev.per100 : null,
-    aov: cur.aov, daily, weekly, channels: out, items: list,
+    aov: cur.aov, daily, weekly, monthly, channels: out, items: list,
   }
 }
