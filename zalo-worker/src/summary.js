@@ -42,8 +42,8 @@ async function askAI(groupName, day, text, openTasks) {
   const res = await client().beta.messages.parse({
     model: config.model,
     max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
+    // Haiku không có chuyển mô hình dự phòng khi từ chối; Sonnet/Opus thì bật
+    ...(config.model.startsWith('claude-haiku') ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
     output_config: { effort: 'low', format: betaZodOutputFormat(Summary) },
     system: SYSTEM,
     messages: [{ role: 'user', content: `Nhóm: ${groupName}\nNgày: ${day}\n\nViệc đang mở của nhóm:\n${tasks}\n\nTin nhắn trong ngày:\n${text}` }],

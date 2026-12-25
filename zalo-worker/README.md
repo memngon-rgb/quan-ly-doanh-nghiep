@@ -50,9 +50,9 @@ Xem log: `pm2 logs mem-zalo`. Tắt: `pm2 stop mem-zalo`.
 ## Chi phí
 
 - Máy: dùng máy sẵn có ở tiệm = 0đ; hoặc VPS Việt Nam khoảng 100–150 nghìn/tháng.
-- AI: mặc định `claude-opus-5-6`. Ví dụ 20 nhóm × 100 tin/ngày ≈ 1–2 triệu token/tháng ≈ 5–15 USD/tháng.
-  Đổi `ZALO_AI_MODEL=claude-haiku-5-5` trong `.env` thì rẻ hơn khoảng 40 lần, tóm tắt kém sâu hơn một chút.
-- Lưu ý: dùng `claude-opus-5-6` thì Anthropic giữ dữ liệu 30 ngày.
+- AI: mặc định `claude-haiku-5-5` (rẻ nhất: 0,1 USD / 1 triệu token đọc, 0,5 USD / 1 triệu token viết).
+  Ví dụ 20 nhóm × 100 tin/ngày ≈ 1–2 triệu token/tháng ≈ dưới 0,5 USD/tháng (khoảng 10 nghìn đồng).
+  Muốn tóm tắt kỹ hơn: đổi `ZALO_AI_MODEL=claude-sonnet-5-6` (~20 lần đắt hơn) hoặc `claude-opus-5-6` (~40 lần).
 
 ## Rủi ro cần biết (đọc kỹ)
 
