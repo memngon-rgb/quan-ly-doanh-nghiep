@@ -52,11 +52,11 @@ export async function login({ forceQR = false } = {}) {
 
 /** Lấy TÊN mọi nhóm đang tham gia (chưa đọc tin). Nhóm mới mặc định không theo dõi. */
 export async function syncGroups(api) {
-  const all = await api.getAllGroups()
+  const all = await withTimeout(api.getAllGroups(), 30_000, 'đọc danh sách nhóm')
   const ids = Object.keys(all.gridVerMap ?? {})
   const rows = []
   for (let i = 0; i < ids.length; i += 50) {
-    const info = await api.getGroupInfo(ids.slice(i, i + 50))
+    const info = await withTimeout(api.getGroupInfo(ids.slice(i, i + 50)), 30_000, 'đọc thông tin nhóm')
     for (const [id, g] of Object.entries(info.gridInfoMap ?? {})) {
       rows.push({ group_id: id, name: g.name ?? '', avatar: g.avt || g.fullAvt || null, total_member: g.totalMember ?? null, updated_at: new Date().toISOString() })
     }
@@ -110,15 +110,34 @@ export async function saveMessages(rows, reg) {
   }
 }
 
-/** Đọc tin cũ của nhóm vừa được chọn (Zalo cho tối đa ~50 tin gần nhất mỗi lần). */
+/** Hết giờ thì báo lỗi, để một lệnh Zalo treo không làm đứng cả chương trình. */
+export function withTimeout(p, ms, label) {
+  let t
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${label}: quá ${ms / 1000}s không trả lời`)), ms) })]).finally(() => clearTimeout(t))
+}
+
+/**
+ * Đọc tin cũ của nhóm vừa được chọn từ kho tin của Zalo (getCloudMessage, mỗi trang 50 tin).
+ * Đọc lùi tối đa HISTORY_PAGES trang hoặc tới HISTORY_DAYS ngày trước, cái nào tới trước.
+ */
 export async function backfill(api, groupId, reg) {
+  const since = Date.now() - config.historyDays * 86400_000
+  let page = null, total = 0
   try {
-    const h = await api.getGroupChatHistory(groupId, config.historyCount)
-    const rows = (h.groupMsgs ?? []).map(toRow).filter((r) => r.group_id === groupId)
-    await saveMessages(rows, reg)
-    console.log(`Nhóm ${groupId}: đọc lại ${rows.length} tin cũ`)
+    for (let i = 0; i < config.historyPages; i++) {
+      const next = await withTimeout(page ? api.getCloudMessage(groupId, page.lastMsgId, { isOld: page.isOld }) : api.getCloudMessage(groupId), 20_000, 'đọc tin cũ')
+      const rows = (next.groupMsgs ?? []).map(toRow).filter((r) => r.group_id === groupId && Date.parse(r.sent_at) >= since)
+      await saveMessages(rows, reg)
+      total += rows.length
+      const oldest = Math.min(...(next.groupMsgs ?? []).map((m) => Number(m.data.ts)))
+      if (!next.hasMore || !next.groupMsgs?.length || oldest < since || next.lastMsgId === page?.lastMsgId) break
+      page = next
+      await sleep(700)
+    }
+    console.log(`Nhóm ${groupId}: đọc lại ${total} tin cũ`)
   } catch (e) {
-    console.warn(`Nhóm ${groupId}: không đọc được tin cũ (${e.message}). Tin mới vẫn được ghi.`)
+    if (e?.code === -69) console.log(`Nhóm ${groupId}: đọc lại ${total} tin cũ (hết tin)`)
+    else console.warn(`Nhóm ${groupId}: không đọc được tin cũ (${e.message}). Tin mới vẫn được ghi.`)
   }
 }
 

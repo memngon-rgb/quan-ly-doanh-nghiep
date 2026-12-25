@@ -4,7 +4,7 @@ Chương trình nhỏ chạy **24/7** trên một máy luôn bật (máy tính �
 Nó đăng nhập **Zalo cá nhân** của bạn bằng mã QR (giống Zalo Web), rồi:
 
 1. Lấy **tên** mọi nhóm bạn đang tham gia và đưa lên web (Marketing → Chăm sóc khách hàng → Nhóm).
-2. Chỉ **đọc tin** của các nhóm bạn tích chọn trên web. Khi bạn vừa chọn một nhóm, nó đọc lại khoảng 50 tin gần nhất.
+2. Chỉ **đọc tin** của các nhóm bạn tích chọn trên web. Khi bạn vừa chọn một nhóm, nó đọc lại tin 7 ngày gần nhất (tối đa 300 tin).
 3. Đo xem khách nhắn bao lâu thì có người trả lời, và nhóm nào khách đang phải chờ.
 4. Mỗi sáng khoảng 5h45, một **lịch chạy Claude Code** (tính vào gói Claude đã mua, **không tốn thêm tiền**) đọc tin nhắn ngày hôm qua và tổng hợp từng nhóm: tóm tắt, vấn đề, việc đã làm, việc chưa làm, khách có vui không.
    Việc nào đã làm xong thì AI tự đánh dấu xong. Cách làm ghi ở `tools/HUONG_DAN_AI.md`.
@@ -68,7 +68,7 @@ Xem log: `pm2 logs mem-zalo`. Tắt: `pm2 stop mem-zalo`.
   Để giảm rủi ro: chạy trên máy/IP **ở Việt Nam**, chỉ đọc (chương trình không gửi tin), không chạy nhiều phiên cùng lúc.
 - Mỗi tài khoản chỉ giữ được **một phiên Zalo Web**. Nếu bạn mở Zalo Web trên trình duyệt, chương trình sẽ bị ngắt;
   nó tự kết nối lại sau 1 phút, nếu không được thì web hiện QR để quét lại. Zalo trên điện thoại và Zalo PC vẫn dùng bình thường.
-- Lúc chương trình tắt thì tin mới không được ghi; khi bật lại chỉ đọc bù được khoảng 50 tin gần nhất mỗi nhóm.
+- Lúc chương trình tắt thì tin mới không được ghi; khi bật lại, nhóm nào mới chọn thì đọc bù được tin 7 ngày gần nhất.
 - Khuyên dùng: tạo **một tài khoản Zalo riêng cho CSKH của tiệm** và thêm vào các nhóm khách. Như vậy nếu bị khoá thì không mất Zalo cá nhân.
 
 ## Lệnh khác

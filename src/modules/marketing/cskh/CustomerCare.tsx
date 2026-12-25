@@ -113,7 +113,7 @@ function Connect({ status, canEdit, onAsk }: { status: ZaloStatus | null; canEdi
           </ol>
         </div>
       )}
-      {state === 'offline' && <div className="mem-caption">Máy chạy chương trình <b>zalo-worker</b> đang tắt hoặc mất mạng. Mở lại theo hướng dẫn trong <b>zalo-worker/README.md</b>. Tin nhắn trong lúc tắt sẽ không được ghi (khi bật lại chỉ đọc bù được khoảng 50 tin gần nhất mỗi nhóm).</div>}
+      {state === 'offline' && <div className="mem-caption">Máy chạy chương trình <b>zalo-worker</b> đang tắt hoặc mất mạng. Mở lại theo hướng dẫn trong <b>zalo-worker/README.md</b>. Tin nhắn trong lúc tắt sẽ không được ghi (khi bật lại chỉ đọc bù được tin của nhóm vừa chọn).</div>}
     </div>
   )
 }
@@ -264,7 +264,7 @@ function Groups({ groups, canEdit, onChanged, onSync }: { groups: ZaloGroup[]; c
   const list = groups.filter((g) => !q || g.name.toLowerCase().includes(q.toLowerCase())).sort((a, b) => Number(b.is_tracked) - Number(a.is_tracked) || a.name.localeCompare(b.name, 'vi'))
   async function toggle(g: ZaloGroup) {
     setBusy(g.group_id)
-    try { await setTracked(g.group_id, !g.is_tracked); toast(g.is_tracked ? 'Đã bỏ theo dõi' : 'Đã chọn. Trong 1 phút sẽ đọc khoảng 50 tin gần nhất của nhóm.'); onChanged() } catch (e) { toast(errText(e), true) } finally { setBusy('') }
+    try { await setTracked(g.group_id, !g.is_tracked); toast(g.is_tracked ? 'Đã bỏ theo dõi' : 'Đã chọn. Trong 1–2 phút sẽ đọc lại tin 7 ngày gần nhất của nhóm.'); onChanged() } catch (e) { toast(errText(e), true) } finally { setBusy('') }
   }
   return (
     <div className="mem-card stack" style={{ gap: 8 }}>

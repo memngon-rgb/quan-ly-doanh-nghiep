@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 $ProgressPreference = 'SilentlyContinue'
-$Repo = 'https://github.com/memngon-rgb/quan-ly-doanh-nghiep/archive/refs/heads/main.zip'
+$Repo = 'https://github.com/memngon-rgb/quan-ly-doanh-nghiep/archive/refs/heads/claude/tender-sagan-kjqkbj.zip'
 $Dir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'mem\zalo-worker'
 $SupabaseUrl = 'https://cvzbpqhncnygmdndliks.supabase.co'
 
@@ -56,7 +56,7 @@ try {
       $key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)).Trim()
       if ($key -notmatch '^(eyJ\S{20,}|sb_secret_\S{10,})$') { Write-Host 'Khoá không đúng (phải bắt đầu bằng sb_secret_ hoặc eyJ). Thử lại.' -ForegroundColor Yellow }
     } until ($key -match '^(eyJ\S{20,}|sb_secret_\S{10,})$')
-    Set-Content -Path $envFile -Encoding ascii -Value "SUPABASE_URL=$SupabaseUrl`nSUPABASE_SERVICE_ROLE_KEY=$key`nHISTORY_COUNT=50"
+    Set-Content -Path $envFile -Encoding ascii -Value "SUPABASE_URL=$SupabaseUrl`nSUPABASE_SERVICE_ROLE_KEY=$key`nHISTORY_PAGES=6`nHISTORY_DAYS=7"
     Write-Host 'Đã lưu khoá vào .env trên máy này.'
   } else { Write-Host 'Đã có khoá, giữ nguyên.' }
 
