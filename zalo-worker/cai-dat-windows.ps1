@@ -47,15 +47,15 @@ try {
 
   Step 4 'Khoá Supabase'
   $envFile = Join-Path $Dir '.env'
-  $hasKey = (Test-Path $envFile) -and ((Get-Content $envFile -Raw) -match 'SUPABASE_SERVICE_ROLE_KEY=eyJ\S{20,}')
+  $hasKey = (Test-Path $envFile) -and ((Get-Content $envFile -Raw) -match 'SUPABASE_SERVICE_ROLE_KEY=(eyJ\S{20,}|sb_secret_\S{10,})')
   if (-not $hasKey) {
-    Write-Host 'Mở Supabase -> Project Settings -> API Keys -> dòng service_role -> Reveal -> Copy.'
+    Write-Host 'Mở Supabase -> Project Settings -> API Keys -> mục Secret keys -> bấm nút Copy cạnh sb_secret_...'
     Start-Process 'https://supabase.com/dashboard/project/cvzbpqhncnygmdndliks/settings/api-keys'
     do {
-      $sec = Read-Host 'Dán khoá service_role vào đây (chuột phải để dán, chữ sẽ không hiện) rồi Enter' -AsSecureString
+      $sec = Read-Host 'Dán khoá sb_secret_ vào đây (chuột phải để dán, chữ sẽ không hiện) rồi Enter' -AsSecureString
       $key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)).Trim()
-      if ($key -notmatch '^eyJ\S{20,}$') { Write-Host 'Khoá không đúng (phải bắt đầu bằng eyJ). Thử lại.' -ForegroundColor Yellow }
-    } until ($key -match '^eyJ\S{20,}$')
+      if ($key -notmatch '^(eyJ\S{20,}|sb_secret_\S{10,})$') { Write-Host 'Khoá không đúng (phải bắt đầu bằng sb_secret_ hoặc eyJ). Thử lại.' -ForegroundColor Yellow }
+    } until ($key -match '^(eyJ\S{20,}|sb_secret_\S{10,})$')
     Set-Content -Path $envFile -Encoding ascii -Value "SUPABASE_URL=$SupabaseUrl`nSUPABASE_SERVICE_ROLE_KEY=$key`nHISTORY_COUNT=50"
     Write-Host 'Đã lưu khoá vào .env trên máy này.'
   } else { Write-Host 'Đã có khoá, giữ nguyên.' }
