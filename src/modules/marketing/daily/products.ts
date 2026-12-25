@@ -231,12 +231,15 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     e.qty += fin(r.qty); e.revenue += fin(r.revenue)
     qtyByDay.set(r.sale_date, e)
   }
+  // Ngày có số món (bất kỳ món nào): thiếu cả ngày là chưa có số, không phải bán 0 phần
+  const itemDates = new Set(retail.map((r) => r.sale_date))
   const series: LaunchPoint[] = []
   if (L) for (let d = L; d <= D; d = addDays(d, 1)) {
     const e = qtyByDay.get(d) ?? { qty: 0, revenue: 0 }
-    const orders = byDay.get(d)?.orders
+    const hasData = itemDates.has(d)
+    const orders = hasData ? byDay.get(d)?.orders : undefined
     const hit = (tQty == null && tRev == null) || orders == null ? null : (tQty == null || e.qty >= tQty) && (tRev == null || e.revenue >= tRev)
-    series.push({ date: d, qty: e.qty, revenue: e.revenue, attach: orders != null && orders > 0 ? e.qty / orders : null, hit })
+    series.push({ date: d, hasData, qty: e.qty, revenue: e.revenue, attach: orders != null && orders > 0 ? e.qty / orders : null, hit })
   }
   const days = series.length
   const qtyTotal = series.reduce((s, p) => s + p.qty, 0)
@@ -246,7 +249,7 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     let qty = 0, rev = 0, nDays = 0, aQty = 0, aOrders = 0, hits = 0
     for (const p of pts) {
       const o = byDay.get(p.date)
-      if (!o) continue
+      if (!o || !p.hasData) continue
       nDays++; qty += p.qty; rev += p.revenue
       if (p.hit) hits++
       if (o.orders > 0) { aQty += p.qty; aOrders += o.orders }

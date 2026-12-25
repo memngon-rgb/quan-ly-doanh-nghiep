@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { num, short } from '../../../core/format'
-import { C_CUR, C_PREV, Legend, ticks, useWidth } from './charts'
+import { C_CUR, C_PREV, GroupBars, Legend, type BarGroup } from './charts'
 import { ddmm, signedPct, toneColor } from './Launches'
 import type { Level, Period, PostVerdict, SocialReport, SocialWeek } from './types'
 
@@ -9,53 +9,31 @@ const VERDICT: Record<PostVerdict, { label: string; cls: string }> = {
   good: { label: 'Tốt', cls: 'mem-tag-success' }, ok: { label: 'Bình thường', cls: 'mem-tag-neutral' },
   weak: { label: 'Yếu', cls: 'mem-tag-warning' }, unknown: { label: 'Chưa đủ số', cls: 'mem-tag-neutral' },
 }
-const C_LINE = '#c2410c'
 const cnt = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1).replace('.', ',')}tr` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(Math.round(v)))
 const sp = (v: number | null) => (v == null ? '—' : signedPct(v))
 
-/** Cột = lượt xem social mỗi tuần; đường = bán lẻ TB/ngày của tuần đó (trục phải; tuần đang chạy không bị tụt giả). Tuần chưa nhập số social để trống, có gạch. */
-function WeekCombo({ weeks, period }: { weeks: SocialWeek[]; period: Period }) {
-  const [ref, w] = useWidth<HTMLDivElement>()
-  const [hover, setHover] = useState<number | null>(null)
-  const H = 220, padL = 44, padR = 48, padT = 14, padB = 22, ph = H - padT - padB
-  const vt = ticks(Math.max(0, ...weeks.map((x) => x.views ?? 0)))
-  const perDay = (wk: SocialWeek) => (wk.retailDays > 0 ? wk.retail / wk.retailDays : 0)
-  const rt = ticks(Math.max(0, ...weeks.map(perDay)))
-  const vTop = vt[vt.length - 1] || 1, rTop = rt[rt.length - 1] || 1
-  const n = weeks.length, pw = Math.max(1, w - padL - padR), slot = pw / Math.max(1, n), bw = Math.min(34, slot * 0.55)
-  const x = (i: number) => padL + slot * i + slot / 2
-  const yv = (v: number) => padT + ph - (v / vTop) * ph
-  const yr = (v: number) => padT + ph - (v / rTop) * ph
-  const pts = weeks.map((wk, i) => (wk.retailDays > 0 ? `${x(i)},${yr(perDay(wk))}` : null)).filter(Boolean).join(' ')
-  const cur = weeks.findIndex((wk) => period.to >= wk.weekStart && period.to <= addDays6(wk.weekStart))
-  const h = hover ?? (cur >= 0 ? cur : n - 1)
-  const hw = weeks[h]
+/** Hai biểu đồ cột cùng trục tuần: lượt xem social và bán lẻ TB/ngày (TB để tuần đang chạy không bị tụt giả). Tuần chưa nhập số social có gạch chéo. */
+function WeekBars({ weeks, period }: { weeks: SocialWeek[]; period: Period }) {
+  const isCur = (wk: SocialWeek) => period.to >= wk.weekStart && period.to <= addDays6(wk.weekStart)
+  const base = (wk: SocialWeek) => ({ key: wk.weekStart, label: wk.label, hl: isCur(wk), showTop: true })
+  const color = (wk: SocialWeek) => (isCur(wk) ? C_CUR : C_PREV)
+  const views: BarGroup[] = weeks.map((wk) => ({
+    ...base(wk), na: wk.views == null, bars: [{ v: wk.views, color: color(wk) }], top: wk.views == null ? undefined : cnt(wk.views),
+    info: <><b>Lượt xem · tuần {wk.label}</b>: {wk.views == null ? <span className="m">chưa có số social</span>
+      : <>{cnt(wk.views)} <span className="m">· {num(wk.posts ?? 0)} bài · {cnt(wk.engagement ?? 0)} tương tác</span></>}</>,
+  }))
+  const retail: BarGroup[] = weeks.map((wk) => {
+    const v = wk.retailDays > 0 ? wk.retail / wk.retailDays : null
+    return {
+      ...base(wk), na: v == null, bars: [{ v, color: color(wk) }], top: v == null ? undefined : short(v),
+      info: <><b>Bán lẻ TB/ngày · tuần {wk.label}</b>: {v == null ? <span className="m">chưa có số</span>
+        : <>{short(v)} <span className="m">· tổng {short(wk.retail)}{wk.retailDays < 7 ? `, ${wk.retailDays} ngày` : ''}</span></>}</>,
+    }
+  })
   return (
-    <div>
-      <div className="mem-caption" style={{ minHeight: 18, fontSize: 12.5 }}>
-        {hw && <><b>Tuần {hw.label}</b>: {hw.views == null ? 'chưa có số social' : <>{num(hw.posts ?? 0)} bài · {cnt(hw.views)} lượt xem · {cnt(hw.engagement ?? 0)} tương tác</>}
-          {' · '}bán lẻ {short(hw.retail)}{hw.retailDays > 0 ? ` (TB ${short(hw.retail / hw.retailDays)}/ngày${hw.retailDays < 7 ? `, ${hw.retailDays} ngày` : ''})` : ''}</>}
-      </div>
-      <div ref={ref} style={{ width: '100%' }}>
-        {w > 0 && (
-          <svg width={w} height={H} role="img" aria-label="Lượt xem social và doanh thu bán lẻ theo tuần" onMouseLeave={() => setHover(null)}>
-            <defs><pattern id="soc-na" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#d6ddd8" strokeWidth="2" /></pattern></defs>
-            {vt.map((t) => <g key={t}><line x1={padL} x2={w - padR} y1={yv(t)} y2={yv(t)} stroke="#eef1ee" /><text x={padL - 6} y={yv(t) + 4} fontSize="10.5" textAnchor="end" fill="#6b7d76">{cnt(t)}</text></g>)}
-            {rt.map((t) => <text key={t} x={w - padR + 6} y={yr(t) + 4} fontSize="10.5" fill={C_LINE}>{short(t)}</text>)}
-            {weeks.map((wk, i) => (
-              <g key={wk.weekStart} onMouseEnter={() => setHover(i)}>
-                <rect x={padL + slot * i} y={padT} width={slot} height={ph} fill={i === h ? '#f3f6f2' : 'transparent'} />
-                {wk.views == null
-                  ? <rect x={x(i) - bw / 2} y={padT + ph * 0.55} width={bw} height={ph * 0.45} fill="url(#soc-na)" />
-                  : <rect x={x(i) - bw / 2} y={yv(wk.views)} width={bw} height={Math.max(0, padT + ph - yv(wk.views))} rx="2" fill={i === cur ? C_CUR : C_PREV} />}
-                <text x={x(i)} y={H - 6} fontSize="10.5" textAnchor="middle" fill={i === cur ? '#17302d' : '#6b7d76'} fontWeight={i === cur ? 700 : 400}>{wk.label}</text>
-              </g>
-            ))}
-            {pts && <polyline points={pts} fill="none" stroke={C_LINE} strokeWidth="2" />}
-            {weeks.map((wk, i) => wk.retailDays > 0 && <circle key={i} cx={x(i)} cy={yr(perDay(wk))} r={i === h ? 4 : 2.5} fill={C_LINE} />)}
-          </svg>
-        )}
-      </div>
+    <div className="stack" style={{ gap: 6 }}>
+      <GroupBars groups={views} height={160} fmt={cnt} ariaLabel="Lượt xem social theo tuần" />
+      <GroupBars groups={retail} height={160} ariaLabel="Bán lẻ trung bình mỗi ngày theo tuần" />
     </div>
   )
 }
@@ -73,7 +51,7 @@ export default function SocialSection({ s, period }: { s: SocialReport; period: 
       <div className="section-title">Social ↔ doanh thu
         {s.firstPost && <span className="mem-caption" style={{ fontWeight: 500 }}> · số social {ddmm(s.firstPost)}–{ddmm(s.lastPost!)}</span>}
       </div>
-      <Legend items={[{ label: 'Lượt xem / tuần', color: C_PREV, kind: 'bar' }, { label: 'Bán lẻ TB/ngày', color: C_LINE, kind: 'line' }]} />
+      <Legend items={[{ label: 'Tuần đang xem', color: C_CUR }, { label: 'Tuần khác', color: C_PREV }]} />
     </div>
   )
   if (!s.hasData) {
@@ -107,7 +85,7 @@ export default function SocialSection({ s, period }: { s: SocialReport; period: 
             <b className="rp-kv" style={{ color: toneColor(s.retailPct) }}>{sp(s.retailPct)}</b><div className="mem-caption">TB/ngày so {period.prevLabel}</div></div>
         </div>
       )}
-      {s.weeks.length > 1 && <WeekCombo weeks={s.weeks} period={period} />}
+      {s.weeks.length > 1 && <WeekBars weeks={s.weeks} period={period} />}
       {!noPeriodData && (
         <div className="mem-grid-2" style={{ gap: 12, alignItems: 'start' }}>
           <div className="table-wrap"><table className="tbl keep">

@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { addDays, num, pct, short, today, vnDate } from '../../../core/format'
 import { Modal, errText, useToast } from '../../../core/ui'
 import { deleteLaunch, saveLaunch } from './api'
-import { Sparkline } from './charts'
+import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, type BarGroup } from './charts'
 import { itemCatalog, matchLaunch } from './launchMatch'
 import type { DailyData, Launch, LaunchResult } from './types'
 
@@ -42,7 +42,7 @@ const VERDICT: Record<LaunchResult['verdict'], { label: string; cls: string }> =
 
 export interface LaunchEval { launch: Launch; result: LaunchResult | null; error: unknown }
 
-/** Sản phẩm mới: mỗi món một dòng gọn (đánh giá, 3 con số, đường số phần/ngày, lý do chính) + thêm/sửa/xóa. */
+/** Sản phẩm mới: mỗi món một khối gọn (đánh giá, 3 con số, lý do chính) + biểu đồ cột số phần theo ngày + thêm/sửa/xóa. */
 export default function Launches({ data, date, launches, launchesError, evals, reload, canEdit }: {
   data: DailyData; date: string; launches: Launch[] | null; launchesError: unknown; evals: LaunchEval[]; reload: () => void; canEdit: boolean
 }) {
@@ -121,18 +121,43 @@ function LaunchRow({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
               r.vsTargetAll == null ? 'Chưa đặt mục tiêu: đánh giá theo hạng doanh thu và tỉ lệ kèm đơn'
                 : `TB 7 ngày gần nhất so với mục tiêu${targetText(l)}${r.hitDays7 != null ? ` · đạt ${r.hitDays7}/${r.days7} ngày` : ''}`)}
           </div>
-          <div style={{ gridArea: 'spark' }}>
-            <Sparkline values={r.series.map((p) => p.qty)} title={r.series.length ? `Số phần/ngày ${ddmm(r.series[0].date)}–${ddmm(r.series[r.series.length - 1].date)}` : undefined} />
-          </div>
+          <div style={{ gridArea: 'chart', minWidth: 0 }}><DayChart r={r} l={l} /></div>
           <div style={{ gridArea: 'why', fontSize: 12.5, color: '#4a5d55', minWidth: 0 }} title={r.reasons.join('\n')}>
             {r.reasons[0] ?? ''}
-            <button className="rp-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? 'Thu gọn' : 'Theo ngày'}</button>
+            <button className="rp-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? 'Thu gọn' : 'Bảng số'}</button>
             {open && <ul style={{ margin: '2px 0 0', paddingLeft: 16 }}>{r.reasons.slice(1).map((x, i) => <li key={i}>{x}</li>)}</ul>}
           </div>
         </>
       )}
       <div style={{ gridArea: 'act' }}>{actions}</div>
       {open && r && <div style={{ gridColumn: '1 / -1' }}><DayTable r={r} l={l} /></div>}
+    </div>
+  )
+}
+
+/** Số ngày vẽ: tối đa 30 ngày gần nhất; món mới ra mắt vẫn chừa đủ 14 ngày để cột không bị giãn quá thưa. */
+const CHART_MAX = 30, CHART_MIN = 14
+
+/** Biểu đồ cột số phần bán từng ngày, vạch ngang = mục tiêu phần/ngày. */
+function DayChart({ r, l }: { r: LaunchResult; l: Launch }) {
+  const pts = r.series.slice(-CHART_MAX)
+  if (!pts.length) return <span className="mem-caption">Chưa có số theo ngày.</span>
+  const tq = l.target_qty_per_day ?? null
+  const last = pts[pts.length - 1].date
+  const pad = Math.max(0, CHART_MIN - pts.length)
+  const before: BarGroup[] = Array.from({ length: pad }, (_, i) => addDays(pts[0].date, i - pad))
+    .map((d) => ({ key: d, label: weekdayShort(d), sub: ddmm(d), bars: [{ v: null, color: C_PREV }], info: <><b>{weekdayShort(d)} {ddmm(d)}</b>: <span className="m">chưa ra mắt</span></> }))
+  const groups: BarGroup[] = [...before, ...pts.map((p) => ({
+    key: p.date, label: weekdayShort(p.date), sub: ddmm(p.date), hl: p.date === last, na: !p.hasData, showTop: true, tick: tq,
+    bars: [{ v: p.hasData ? p.qty : null, color: p.date === last ? C_CUR : C_PREV }],
+    top: p.hasData ? num(p.qty) : undefined,
+    info: <><b>{weekdayShort(p.date)} {ddmm(p.date)}</b>: {!p.hasData ? <span className="m">chưa có số</span>
+      : <><b>{num(p.qty)} phần</b><span className="m"> · {short(p.revenue)}{p.attach != null ? ` · kèm đơn ${pct(p.attach)}` : ''}{tq ? ` · ${pct(Math.round((p.qty / tq) * 100) / 100)} mục tiêu` : ''}</span></>}</>,
+  }))]
+  return (
+    <div className="stack" style={{ gap: 2 }}>
+      <Legend items={[{ label: 'Ngày mới nhất', color: C_CUR }, { label: 'Ngày khác', color: C_PREV }, ...(tq ? [{ label: `Mục tiêu ${num(tq)} phần/ngày`, color: C_AVG, kind: 'tick' as const }] : [])]} />
+      <GroupBars groups={groups} height={170} fmt={num} ariaLabel={`Số phần ${l.name} bán theo ngày`} />
     </div>
   )
 }
@@ -150,10 +175,10 @@ function DayTable({ r, l }: { r: LaunchResult; l: Launch }) {
       <tbody>{rows.map((p) => (
         <tr key={p.date}>
           <td style={{ whiteSpace: 'nowrap' }}>{weekdayShort(p.date)} {ddmm(p.date)}</td>
-          <td className="num">{num(p.qty)}</td>
-          <td className="num">{short(p.revenue)}</td>
-          {tq != null && <td className="num">{pct(Math.round((p.qty / tq) * 100) / 100)}</td>}
-          {tr != null && <td className="num">{pct(Math.round((p.revenue / tr) * 100) / 100)}</td>}
+          <td className="num">{p.hasData ? num(p.qty) : '—'}</td>
+          <td className="num">{p.hasData ? short(p.revenue) : '—'}</td>
+          {tq != null && <td className="num">{p.hasData ? pct(Math.round((p.qty / tq) * 100) / 100) : '—'}</td>}
+          {tr != null && <td className="num">{p.hasData ? pct(Math.round((p.revenue / tr) * 100) / 100) : '—'}</td>}
           {(tq != null || tr != null) && <td>{p.hit == null ? <span className="mem-caption">chưa có số</span> : p.hit
             ? <span className="mem-tag mem-tag-success">Đạt</span> : <span className="mem-tag mem-tag-danger">Chưa đạt</span>}</td>}
         </tr>
