@@ -1,18 +1,17 @@
-import { config } from './config.js'
 import { db, must, setStatus } from './db.js'
-import { summarizeDay } from './summary.js'
-import { addDays, vnDay, vnHour } from './time.js'
+import { updateMetrics } from './summary.js'
+import { addDays, vnDay } from './time.js'
 import { Registry, backfill, listen, login, syncGroups } from './zalo.js'
 
 /**
  * Chương trình chạy 24/7:
  *  - đăng nhập Zalo (QR lần đầu, sau đó tự đăng nhập lại bằng phiên đã lưu)
  *  - cập nhật danh sách nhóm; chỉ đọc tin của nhóm được chọn trên web
- *  - mỗi phút: báo "còn sống", đọc lựa chọn mới trên web, làm việc web nhờ (đăng nhập lại, tổng hợp lại, đọc lại nhóm)
- *  - SUMMARY_HOUR giờ tối: AI tổng hợp ngày hôm nay; lúc khởi động tổng hợp bù hôm qua nếu chưa có
+ *  - mỗi phút: báo "còn sống", đọc lựa chọn mới trên web, làm việc web nhờ (đăng nhập lại, cập nhật số đo, đọc lại nhóm)
+ *  - mỗi 15 phút: cập nhật số đo hôm nay (thời gian trả lời...). Phần tóm tắt AI do lịch Claude Code chạy mỗi sáng.
  */
 const reg = new Registry()
-let api = null, listener = null, ownUid = null, lastSummaryDay = null, busy = false
+let api = null, listener = null, ownUid = null, lastMetrics = 0, busy = false
 
 async function connect(forceQR = false) {
   listener?.stop()
@@ -51,12 +50,14 @@ async function tick() {
       await setStatus({ request: null })
       if (req === 'relogin') await connect(true)
       else if (req === 'sync') await syncGroups(api)
-      else if (req.startsWith('summary:')) await summarizeDay(req.slice(8), ownUid)
+      else if (req.startsWith('summary:')) await updateMetrics(req.slice(8), ownUid)
     }
-    const today = vnDay(Date.now())
-    if (vnHour() >= config.summaryHour && lastSummaryDay !== today) {
-      await summarizeDay(today, ownUid)
-      lastSummaryDay = today
+    if (Date.now() - lastMetrics >= 15 * 60_000) {
+      const today = vnDay(Date.now())
+      await updateMetrics(today, ownUid)
+      // vừa qua nửa đêm: chốt số hôm qua
+      if (lastMetrics && vnDay(lastMetrics) !== today) await updateMetrics(addDays(today, -1), ownUid)
+      lastMetrics = Date.now()
     }
   } catch (e) {
     await fail(e)
@@ -68,10 +69,7 @@ async function tick() {
 async function main() {
   console.log('Mềm Zalo worker đang khởi động...')
   await connect()
-  // tổng hợp bù hôm qua nếu chưa có
-  const y = addDays(vnDay(Date.now()), -1)
-  const had = await must('kiểm tra', db.from('cs_zalo_daily').select('group_id').eq('day', y).limit(1))
-  if (!had.length) await summarizeDay(y, ownUid).catch(fail)
+  await updateMetrics(addDays(vnDay(Date.now()), -1), ownUid).catch(fail)
   setInterval(tick, 60_000)
 }
 

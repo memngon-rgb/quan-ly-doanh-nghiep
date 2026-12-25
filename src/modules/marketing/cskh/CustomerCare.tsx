@@ -63,7 +63,7 @@ export default function CustomerCare() {
   const data = cs.data
   return (
     <div className="stack dense">
-      <PageHead title="Chăm sóc khách hàng" sub="Đọc tin nhắn các nhóm Zalo bạn chọn. Cuối ngày AI tổng hợp: việc đã làm, việc chưa làm, khách nào chưa ổn." />
+      <PageHead title="Chăm sóc khách hàng" sub="Đọc tin nhắn các nhóm Zalo bạn chọn. Thời gian trả lời cập nhật mỗi 15 phút. Sáng hôm sau AI tổng hợp ngày hôm trước: việc đã làm, việc chưa làm, khách nào chưa ổn." />
       {cs.error && !data ? <ErrorBox error={cs.error} retry={reload} /> : !data ? <Loading /> : !data.hasTable ? (
         <div className="alert">Chưa tạo bảng. Mở Supabase → SQL Editor, dán file <b>supabase/migrations/0055_cs_zalo.sql</b> rồi bấm Run. Sau đó làm theo hướng dẫn trong <b>zalo-worker/README.md</b> để kết nối Zalo.</div>
       ) : (
@@ -145,7 +145,7 @@ function Overview({ data, day, setDay, canEdit, onAsk, goGroups }: { data: CsDat
           {[[today(), 'Hôm nay'], [addDays(today(), -1), 'Hôm qua']].map(([d, l]) => <button key={d} className={`chip ${day === d ? 'on' : ''}`} aria-pressed={day === d} onClick={() => setDay(d)}>{l}</button>)}
           <input className="input" type="date" value={day} max={today()} onChange={(e) => e.target.value && setDay(e.target.value)} style={{ width: 150 }} aria-label="Chọn ngày" />
         </div>
-        {canEdit && !isDemo && <button className="mem-btn mem-btn-sm" onClick={() => onAsk(`summary:${day}`, 'Đã nhờ tổng hợp lại, chờ 1–3 phút')}>Tổng hợp lại ngày {ddmm(day)}</button>}
+        {canEdit && !isDemo && <button className="mem-btn mem-btn-sm" onClick={() => onAsk(`summary:${day}`, 'Đã nhờ cập nhật số đo, chờ khoảng 1 phút')}>Cập nhật số đo {ddmm(day)}</button>}
       </div>
       <div className="mem-grid-4">
         <Kpi label="Nhóm có tin" value={`${todays.length}/${tracked.length}`} sub="nhóm đang theo dõi" />
@@ -154,20 +154,20 @@ function Overview({ data, day, setDay, canEdit, onAsk, goGroups }: { data: CsDat
         <Kpi label="Nhóm chưa ổn" value={String(bad)} sub={avgReply != null ? `trả lời TB ${minutesText(avgReply)}` : 'chưa có số trả lời'} tone={bad ? 'bad' : undefined} />
       </div>
       {!rows.length ? (
-        <Empty title={`Chưa có tổng hợp ngày ${ddmm(day)}`} hint={isToday ? 'AI tự tổng hợp vào buổi tối. Muốn xem ngay thì bấm “Tổng hợp lại”.' : 'Ngày này các nhóm đang theo dõi không có tin nhắn, hoặc chương trình đang tắt.'} />
+        <Empty title={`Chưa có tổng hợp ngày ${ddmm(day)}`} hint={isToday ? 'Các nhóm đang theo dõi chưa có tin nhắn hôm nay. Bản tổng hợp AI có vào sáng mai.' : 'Ngày này các nhóm đang theo dõi không có tin nhắn, hoặc chương trình đang tắt.'} />
       ) : rows.map(({ g, s, wait, tasks }) => (
         <div key={g.group_id} className="mem-card stack" style={{ gap: 6 }}>
           <div className="spread">
             <div className="section-title" style={{ margin: 0 }}>{g.name || 'Nhóm không tên'}</div>
             <div className="row" style={{ gap: 4 }}>
               {wait != null && <span className="mem-tag mem-tag-danger">Khách chờ {minutesText(wait)}</span>}
-              {s && <span className={`mem-tag ${MOOD[s.mood][1]}`}>{MOOD[s.mood][0]}</span>}
+              {s?.summary && <span className={`mem-tag ${MOOD[s.mood][1]}`}>{MOOD[s.mood][0]}</span>}
               <button className="mem-btn mem-btn-sm" onClick={() => setOpen(g)}>Xem tin</button>
             </div>
           </div>
           {s ? (
             <>
-              <div>{s.summary}</div>
+              <div>{s.summary || <span className="mem-caption">AI chưa tổng hợp ngày này (tự chạy khoảng 5h45 sáng hôm sau). Dưới đây là số đo tự động.</span>}</div>
               {s.issues.length > 0 && <div className="stack" style={{ gap: 2 }}>{s.issues.map((i, k) => <div key={k}><span className={`mem-tag ${SEV[i.severity] ?? 'mem-tag-neutral'}`}>{i.unhappy ? 'Khách không vui' : 'Vấn đề'}</span> {i.title}</div>)}</div>}
               {s.done.length > 0 && <div className="mem-caption">Đã làm: {s.done.join(' · ')}</div>}
               {tasks.length > 0 && <div className="mem-caption"><b>Chưa làm:</b> {tasks.map((t) => t.title + (t.owner ? ` (${t.owner})` : '')).join(' · ')}</div>}

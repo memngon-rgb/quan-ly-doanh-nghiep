@@ -142,7 +142,7 @@ function demoPatch<T>(table: string, seed: () => T[], match: (r: T) => boolean, 
   saveTable(table, loadTable(table, seed).map((r) => (match(r) ? { ...r, ...patch } : r)))
 }
 
-/** Nhờ worker: 'relogin' | 'sync' | 'summary:YYYY-MM-DD'. Worker làm trong vòng 1 phút. */
+/** Nhờ worker: 'relogin' | 'sync' | 'summary:YYYY-MM-DD' (tính lại số đo ngày đó). Worker làm trong vòng 1 phút. */
 export async function requestWorker(request: string): Promise<void> {
   if (isDemo) return
   const { error } = await sb().from('cs_zalo_status').update({ request }).eq('id', 1)

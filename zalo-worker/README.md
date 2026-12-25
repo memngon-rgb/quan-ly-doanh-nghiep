@@ -6,15 +6,16 @@ Nó đăng nhập **Zalo cá nhân** của bạn bằng mã QR (giống Zalo Web
 1. Lấy **tên** mọi nhóm bạn đang tham gia và đưa lên web (Marketing → Chăm sóc khách hàng → Nhóm).
 2. Chỉ **đọc tin** của các nhóm bạn tích chọn trên web. Khi bạn vừa chọn một nhóm, nó đọc lại khoảng 50 tin gần nhất.
 3. Đo xem khách nhắn bao lâu thì có người trả lời, và nhóm nào khách đang phải chờ.
-4. Mỗi tối (mặc định 21h) nhờ AI tổng hợp từng nhóm: tóm tắt, vấn đề, việc đã làm, việc chưa làm, khách có vui không.
-   Ngày hôm sau, việc nào đã làm xong thì AI tự đánh dấu xong.
+4. Mỗi sáng khoảng 5h45, một **lịch chạy Claude Code** (tính vào gói Claude đã mua, **không tốn thêm tiền**) đọc tin nhắn ngày hôm qua và tổng hợp từng nhóm: tóm tắt, vấn đề, việc đã làm, việc chưa làm, khách có vui không.
+   Việc nào đã làm xong thì AI tự đánh dấu xong. Cách làm ghi ở `tools/HUONG_DAN_AI.md`.
 
 Chương trình **không bao giờ gửi tin** thay bạn, chỉ đọc. Số điện thoại trong tin được che trước khi đưa lên web.
 
 ```
 Zalo (điện thoại của bạn) ──QR──► zalo-worker (máy ở tiệm) ──► Supabase ──► web Mềm Workspace
                                         │
-                                        └── Claude AI (tổng hợp mỗi tối)
+                                                          ▲
+                                      lịch Claude Code mỗi sáng (gói Claude) ─┘ tổng hợp
 ```
 
 ## Cài lần đầu (khoảng 15 phút)
@@ -27,7 +28,6 @@ Zalo (điện thoại của bạn) ──QR──► zalo-worker (máy ở tiệ
    ```
 4. Sao chép `.env.example` thành `.env`, điền:
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`: Supabase → Project Settings → API (khoá **service_role**, giữ bí mật).
-   - `ANTHROPIC_API_KEY`: tạo ở https://platform.claude.com → API keys. Để trống thì vẫn đọc tin và đo thời gian trả lời, chỉ không có tóm tắt AI.
 5. Chạy:
    ```bash
    npm start
@@ -49,10 +49,9 @@ Xem log: `pm2 logs mem-zalo`. Tắt: `pm2 stop mem-zalo`.
 
 ## Chi phí
 
-- Máy: dùng máy sẵn có ở tiệm = 0đ; hoặc VPS Việt Nam khoảng 100–150 nghìn/tháng.
-- AI: mặc định `claude-haiku-5-5` (rẻ nhất: 0,1 USD / 1 triệu token đọc, 0,5 USD / 1 triệu token viết).
-  Ví dụ 20 nhóm × 100 tin/ngày ≈ 1–2 triệu token/tháng ≈ dưới 0,5 USD/tháng (khoảng 10 nghìn đồng).
-  Muốn tóm tắt kỹ hơn: đổi `ZALO_AI_MODEL=claude-sonnet-5-6` (~20 lần đắt hơn) hoặc `claude-opus-5-6` (~40 lần).
+- Máy chạy: dùng máy sẵn có ở tiệm thì 0đ; thuê VPS Việt Nam khoảng 100–150 nghìn/tháng.
+- AI: **0đ thêm**. Bản tổng hợp chạy bằng lịch Claude Code trong gói Claude đã mua, có tính vào giới hạn lượt dùng của gói (mỗi ngày một lần, rất ít).
+  Hôm nào gói đã hết lượt thì bản tổng hợp sẽ trễ đến khi được dùng lại; phần đo thời gian trả lời vẫn chạy bình thường.
 
 ## Rủi ro cần biết (đọc kỹ)
 
@@ -66,5 +65,6 @@ Xem log: `pm2 logs mem-zalo`. Tắt: `pm2 stop mem-zalo`.
 
 ## Lệnh khác
 
-- Tổng hợp tay một ngày: `npm run summary -- 2026-12-25` (hoặc bấm "Tổng hợp lại" trên web).
+- Tính lại số đo một ngày: `npm run metrics -- 2026-12-25` (hoặc bấm "Cập nhật số đo" trên web).
+- Tổng hợp AI tay một ngày: nhắn Claude Code "tổng hợp CSKH ngày 25/12", hoặc làm theo `tools/HUONG_DAN_AI.md`.
 - Kiểm thử: `npm test`.
