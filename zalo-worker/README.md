@@ -18,7 +18,15 @@ Zalo (điện thoại của bạn) ──QR──► zalo-worker (máy ở tiệ
                                       lịch Claude Code mỗi sáng (gói Claude) ─┘ tổng hợp
 ```
 
-## Cài lần đầu (khoảng 15 phút)
+## Cài nhanh trên Windows (1 lệnh)
+
+Mở **PowerShell** (bấm nút Windows, gõ `powershell`, Enter), dán dòng dưới rồi Enter:
+```powershell
+irm https://raw.githubusercontent.com/memngon-rgb/quan-ly-doanh-nghiep/claude/tender-sagan-kjqkbj/zalo-worker/cai-dat-windows.ps1 | iex
+```
+Lệnh tự cài Node.js, tải chương trình vào `Documents\mem\zalo-worker`, hỏi khoá service_role (dán vào cửa sổ, không gửi đi đâu), cho chạy 24/7, rồi mở web để quét QR.
+
+## Cài lần đầu bằng tay (khoảng 15 phút)
 
 1. **Tạo bảng**: Supabase → SQL Editor → dán file `supabase/migrations/0055_cs_zalo.sql` → Run.
 2. **Cài Node.js 20 trở lên** trên máy sẽ chạy (https://nodejs.org, bản LTS).
