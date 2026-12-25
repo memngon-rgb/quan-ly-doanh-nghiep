@@ -9,10 +9,11 @@ import { FOOD_COST_GOOD, FOOD_COST_HIGH, foodCostTone, foodCostTotals, loadFoodC
 import { IconTrend, IconWallet, IconChart } from '../../core/icons'
 import { rangePlan, simulate, summarize } from './calc'
 import { useRangeData } from './data'
+import { D5_DUE_HOUR, daysLabel, findD5Gaps } from './d5Watch'
 import { GROUP_LABEL, type Group } from './types'
 
 export default function Dashboard() {
-  const { can, branchId } = useAuth()
+  const { can, branchId, branches } = useAuth()
   const [range, setRange] = useDateRange()
   const d = useRangeData(range)
   // Food cost chỉ đọc view, lỗi hay chưa có dữ liệu thì ô tự ẩn, không ảnh hưởng phần còn lại của trang
@@ -42,12 +43,19 @@ export default function Dashboard() {
     const avgRev = last7.reduce((s, x) => s + x.rev, 0) / Math.max(1, last7.length)
     const sim = simulate(avgRev, f.cogsPct, f.fixedMonthly, days)
     const alerts: { cls: string; title: string; text: string }[] = []
+    // D5 không về thì web không tự biết: báo ngay trên trang thay vì đợi người xem tự thấy thiếu số
+    const gaps = findD5Gaps(sales, branches, branchId)
+    if (gaps.length) alerts.push({
+      cls: 'bad',
+      title: 'D5 chưa về đủ',
+      text: `${gaps.map((g) => `${g.branch}: ${daysLabel(g.days)}`).join(' · ')}. D5 thường lên trước ${D5_DUE_HOUR}h sáng hôm sau. Kiểm tra trigger Apps Script và file D05 trên Drive; chi nhánh đã đóng thì cần tắt chi nhánh đó trên hệ thống; hôm nghỉ bán thì bỏ qua.`,
+    })
     if (avgRev > 0 && !sim.ok) alerts.push({ cls: 'bad', title: 'Doanh thu 7 ngày cuối kỳ chưa đủ chi trả', text: `Trung bình ${money(avgRev)}/ngày, cần tối thiểu ${money(sim.breakeven)}/ngày để hòa vốn.` })
     if (inMonth.revenue > 0 && f.cogsPctAuto !== null && inMonth.byGroup.cogs / inMonth.revenue > plan.cogsPct + 0.05)
       alerts.push({ cls: 'warn', title: 'Giá vốn cao hơn dự tính', text: `Hiện ${pct(inMonth.byGroup.cogs / inMonth.revenue)} doanh thu, dự tính ${pct(plan.cogsPct)}.` })
     if (to === t && todaySum.expense === 0 && new Date().getHours() >= 18) alerts.push({ cls: 'warn', title: 'Hôm nay chưa có khoản chi nào được ghi', text: 'Kiểm tra xem kế toán đã nhập chi hôm nay chưa.' })
     return { dayShown, inMonth, todaySum, plan, series, alerts, avgRev, days, sim }
-  }, [d.data, range.from, range.to])
+  }, [d.data, range.from, range.to, branches, branchId])
 
   if (d.loading) return <Loading />
   if (d.error || !v || !d.data) return <ErrorBox error={d.error} retry={d.reload} />
