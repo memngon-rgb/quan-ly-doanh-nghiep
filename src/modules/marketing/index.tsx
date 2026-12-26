@@ -1,7 +1,6 @@
-import { IconChat, IconMegaphone, IconTrend } from '../../core/icons'
+import { IconMegaphone, IconTrend } from '../../core/icons'
 import type { AppModule } from '../../core/types'
 import Campaigns from './campaigns/Campaigns'
-import CustomerCare from './cskh/CustomerCare'
 import DailyReport from './daily/DailyReport'
 import SocialHub from './SocialHub'
 
@@ -18,13 +17,11 @@ export const marketingModule: AppModule = {
     { path: '/marketing/daily', label: 'Báo cáo ngày', icon: <IconTrend />, perm: ANY, group: 'Marketing' },
     { path: '/marketing/campaigns', label: 'Deal & món mới', icon: <IconTrend />, perm: ANY, group: 'Marketing' },
     { path: '/marketing/social', label: 'Social media', icon: <IconMegaphone />, perm: ANY, group: 'Marketing' },
-    { path: '/marketing/cskh', label: 'Chăm sóc khách hàng', icon: <IconChat />, perm: ANY, group: 'Marketing' },
   ],
   routes: [
     { path: '/marketing/daily', element: <DailyReport />, perm: ANY },
     { path: '/marketing/campaigns', element: <Campaigns />, perm: ANY },
     { path: '/marketing/social', element: <SocialHub />, perm: ANY },
-    { path: '/marketing/cskh', element: <CustomerCare />, perm: ANY },
     { path: '/marketing', element: <DailyReport />, perm: ANY },
   ],
 }
