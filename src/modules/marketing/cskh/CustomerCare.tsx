@@ -4,8 +4,8 @@ import { addDays, today, vnDate } from '../../../core/format'
 import { isDemo } from '../../../core/supabase'
 import { Empty, ErrorBox, Loading, Modal, PageHead, errText, useAsync, useToast } from '../../../core/ui'
 import {
-  addTask, loadCs, loadMembers, loadMessages, requestWorker, setStaff, setTaskDone, setTracked,
-  type CsData, type CsTask, type DailySummary, type ZaloGroup, type ZaloStatus,
+  addTask, loadCs, loadMembers, loadMessages, requestWorker, sendToGroup, setStaff, setTaskDone, setTracked,
+  type CsData, type CsTask, type DailySummary, type Issue, type ZaloGroup, type ZaloStatus,
 } from './api'
 
 const REFRESH_MS = 30_000
@@ -168,7 +168,7 @@ function Overview({ data, day, setDay, canEdit, onAsk, goGroups }: { data: CsDat
           {s ? (
             <>
               <div>{s.summary || <span className="mem-caption">AI chưa tổng hợp ngày này (tự chạy khoảng 5h45 sáng hôm sau). Dưới đây là số đo tự động.</span>}</div>
-              {s.issues.length > 0 && <div className="stack" style={{ gap: 2 }}>{s.issues.map((i, k) => <div key={k}><span className={`mem-tag ${SEV[i.severity] ?? 'mem-tag-neutral'}`}>{i.unhappy ? 'Khách không vui' : 'Vấn đề'}</span> {i.title}</div>)}</div>}
+              {s.issues.length > 0 && <div className="stack" style={{ gap: 6 }}>{s.issues.map((i, k) => <IssueRow key={k} i={i} groupId={g.group_id} canEdit={canEdit} />)}</div>}
               {s.done.length > 0 && <div className="mem-caption">Đã làm: {s.done.join(' · ')}</div>}
               {tasks.length > 0 && <div className="mem-caption"><b>Chưa làm:</b> {tasks.map((t) => t.title + (t.owner ? ` (${t.owner})` : '')).join(' · ')}</div>}
               {s.advice && <div className="mem-caption">💡 {s.advice}</div>}
@@ -177,7 +177,7 @@ function Overview({ data, day, setDay, canEdit, onAsk, goGroups }: { data: CsDat
           ) : <div className="mem-caption">Chưa tổng hợp. Tin khách cuối lúc {g.last_customer_msg_at ? hhmm(g.last_customer_msg_at) : '—'}.</div>}
         </div>
       ))}
-      {open && <GroupModal g={open} tasks={data.tasks.filter((t) => t.group_id === open.group_id)} onClose={() => setOpen(null)} />}
+      {open && <GroupModal g={open} s={data.daily.filter((d) => d.group_id === open.group_id).sort((a, b) => b.day.localeCompare(a.day))[0] ?? null} tasks={data.tasks.filter((t) => t.group_id === open.group_id)} canEdit={canEdit} onClose={() => setOpen(null)} />}
     </>
   )
 }
@@ -186,14 +186,67 @@ function Kpi({ label, value, sub, tone }: { label: string; value: string; sub: s
   return <div className="mem-card"><div className="rp-lbl">{label}</div><div className="mem-kpi" style={{ color: tone === 'bad' ? '#dc2626' : tone === 'warn' ? '#b45309' : undefined }}>{value}</div><div className="mem-caption">{sub}</div></div>
 }
 
-function GroupModal({ g, tasks, onClose }: { g: ZaloGroup; tasks: CsTask[]; onClose: () => void }) {
+/** Một vấn đề AI tìm ra + tin nhắn gợi ý để chủ gửi luôn vào nhóm. */
+function IssueRow({ i, groupId, canEdit }: { i: Issue; groupId: string; canEdit: boolean }) {
+  const toast = useToast()
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState(i.reply ?? '')
+  const [busy, setBusy] = useState(false)
+  async function send() {
+    if (!text.trim() || !window.confirm('Gửi tin này vào nhóm Zalo bằng tài khoản của bạn?')) return
+    setBusy(true)
+    try { await sendToGroup(groupId, text.trim()); toast(isDemo ? 'Bản xem thử: không gửi thật' : 'Đã nhờ gửi, khoảng 10 giây sau tin sẽ vào nhóm'); setEditing(false) } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
+  }
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <div><span className={`mem-tag ${SEV[i.severity] ?? 'mem-tag-neutral'}`}>{i.unhappy ? 'Khách không vui' : 'Vấn đề'}</span> {i.title}{i.owner ? <span className="mem-caption"> · phụ trách: {i.owner}</span> : null}</div>
+      {i.reply && (
+        <div style={{ background: '#f4f8f5', borderRadius: 8, padding: '6px 10px' }}>
+          <div className="mem-caption">AI gợi ý trả lời</div>
+          {editing ? <textarea className="input" rows={3} value={text} onChange={(e) => setText(e.target.value)} style={{ width: '100%' }} aria-label="Sửa tin trả lời" />
+            : <div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}
+          <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+            <button className="mem-btn mem-btn-sm" onClick={() => { void navigator.clipboard?.writeText(text); toast('Đã sao chép') }}>Sao chép</button>
+            {canEdit && <button className="mem-btn mem-btn-sm" onClick={() => setEditing(!editing)}>{editing ? 'Xong sửa' : 'Sửa'}</button>}
+            {canEdit && <button className="mem-btn mem-btn-sm mem-btn-primary" disabled={busy} onClick={() => void send()}>Gửi vào nhóm</button>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function GroupModal({ g, s, tasks, canEdit, onClose }: { g: ZaloGroup; s: DailySummary | null; tasks: CsTask[]; canEdit: boolean; onClose: () => void }) {
+  const toast = useToast()
   const msgs = useAsync(() => loadMessages(g.group_id), [g.group_id])
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function send() {
+    if (!text.trim() || !window.confirm('Gửi tin này vào nhóm Zalo bằng tài khoản của bạn?')) return
+    setBusy(true)
+    try {
+      await sendToGroup(g.group_id, text.trim())
+      toast(isDemo ? 'Bản xem thử: không gửi thật' : 'Đã nhờ gửi, khoảng 10 giây sau tin sẽ vào nhóm')
+      setText('')
+      window.setTimeout(msgs.reload, 15_000)
+    } catch (e) { toast(errText(e), true) } finally { setBusy(false) }
+  }
+  const pending = tasks.filter((t) => t.status === 'pending')
   return (
     <Modal title={g.name || 'Nhóm'} onClose={onClose} wide>
-      <div className="stack" style={{ gap: 8 }}>
-        {tasks.some((t) => t.status === 'pending') && <div className="mem-caption"><b>Việc chưa làm:</b> {tasks.filter((t) => t.status === 'pending').map((t) => t.title).join(' · ')}</div>}
+      <div className="stack" style={{ gap: 10 }}>
+        {s?.summary ? (
+          <div className="stack" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6 }}><b>AI tổng hợp {ddmm(s.day)}</b><span className={`mem-tag ${MOOD[s.mood][1]}`}>{MOOD[s.mood][0]}</span></div>
+            <div>{s.summary}</div>
+            {s.issues.map((i, k) => <IssueRow key={k} i={i} groupId={g.group_id} canEdit={canEdit} />)}
+            {s.advice && <div className="mem-caption">💡 {s.advice}</div>}
+          </div>
+        ) : <div className="mem-caption">AI chưa tổng hợp nhóm này. Lịch tổng hợp chạy nhiều lần mỗi ngày.</div>}
+        {pending.length > 0 && <div className="mem-caption"><b>Việc chưa làm:</b> {pending.map((t) => t.title + (t.owner ? ` (${t.owner})` : '')).join(' · ')}</div>}
+        <div className="section-title" style={{ margin: 0 }}>Tin nhắn</div>
         {msgs.error ? <ErrorBox error={msgs.error} retry={msgs.reload} /> : !msgs.data ? <Loading /> : !msgs.data.length ? <div className="mem-caption">Chưa có tin nào được ghi.</div> : (
-          <div className="stack" style={{ gap: 4, maxHeight: '60vh', overflowY: 'auto' }}>
+          <div className="stack" style={{ gap: 4, maxHeight: '45vh', overflowY: 'auto' }}>
             {msgs.data.map((m) => (
               <div key={m.msg_id} style={{ alignSelf: m.is_self ? 'flex-end' : 'flex-start', maxWidth: '85%', background: m.is_self ? '#e8f3ec' : '#f4f4f5', borderRadius: 10, padding: '6px 10px' }}>
                 <div className="mem-caption">{m.is_self ? 'Bạn' : 'Thành viên'} · {hhmm(m.sent_at)} {ddmm(m.sent_at.slice(0, 10))}</div>
@@ -202,7 +255,13 @@ function GroupModal({ g, tasks, onClose }: { g: ZaloGroup; tasks: CsTask[]; onCl
             ))}
           </div>
         )}
-        <div className="mem-caption">Hiện 80 tin gần nhất. Số điện thoại đã được che.</div>
+        {canEdit && (
+          <div className="row" style={{ gap: 6, alignItems: 'flex-end' }}>
+            <textarea className="input" rows={2} placeholder="Nhập tin trả lời vào nhóm…" value={text} onChange={(e) => setText(e.target.value)} style={{ flex: 1 }} aria-label="Tin trả lời" />
+            <button className="mem-btn mem-btn-sm mem-btn-primary" disabled={busy || !text.trim()} onClick={() => void send()}>Gửi</button>
+          </div>
+        )}
+        <div className="mem-caption">Hiện 80 tin gần nhất. Số điện thoại đã được che. Tin gửi bằng tài khoản Zalo đang kết nối.</div>
       </div>
     </Modal>
   )

@@ -1,6 +1,6 @@
 // Ghi bản tổng hợp Claude viết lên web.
 //   NODE_USE_ENV_PROXY=1 node zalo-worker/tools/cs-save.mjs /tmp/cs-result.json
-// File: { "day": "YYYY-MM-DD", "results": [ { group_id, summary, mood, issues:[{title,severity,unhappy}],
+// File: { "day": "YYYY-MM-DD", "results": [ { group_id, summary, mood, issues:[{title,severity,unhappy,owner,reply}],
 //         done:[...], advice, new_tasks:[{title, owner|null}], closed_task_ids:[...] } ] }
 // Chạy lại cùng ngày vẫn an toàn: thay việc AI tạo hôm đó (chưa xong) bằng bản mới.
 import { readFileSync } from 'node:fs'
@@ -20,7 +20,7 @@ export function validate(input) {
       group_id: String(r?.group_id ?? ''),
       summary: str(r?.summary),
       mood: r?.mood,
-      issues: (Array.isArray(r?.issues) ? r.issues : []).map((x) => ({ title: str(x?.title, 300), severity: SEVS.includes(x?.severity) ? x.severity : 'vua', unhappy: !!x?.unhappy })).filter((x) => x.title),
+      issues: (Array.isArray(r?.issues) ? r.issues : []).map((x) => ({ title: str(x?.title, 300), severity: SEVS.includes(x?.severity) ? x.severity : 'vua', unhappy: !!x?.unhappy, owner: str(x?.owner, 80) || null, reply: str(x?.reply, 1000) || null })).filter((x) => x.title),
       done: (Array.isArray(r?.done) ? r.done : []).map((x) => str(x, 300)).filter(Boolean),
       advice: str(r?.advice, 500),
       new_tasks: (Array.isArray(r?.new_tasks) ? r.new_tasks : []).map((x) => ({ title: str(x?.title, 300), owner: str(x?.owner, 80) || null })).filter((x) => x.title),

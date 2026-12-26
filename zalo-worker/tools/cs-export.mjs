@@ -1,6 +1,6 @@
 // In tin nhắn một ngày (giờ VN) của các nhóm đang theo dõi, để Claude đọc và tổng hợp.
 //   NODE_USE_ENV_PROXY=1 node zalo-worker/tools/cs-export.mjs 2026-12-25 > /tmp/cs.json
-// Khách được ghi là "Khách" (không có tên); nhân viên Mềm ghi tên. Số điện thoại đã che sẵn khi lưu.
+// Người của Mềm ghi "Tên (Mềm)"; người khác ghi tên Zalo (AI không được chép tên khách vào bản tổng hợp). Số điện thoại đã che sẵn khi lưu.
 import { all, enc, rest } from './lib.mjs'
 import { dayMetrics } from '../src/metrics.js'
 import { addDays, vnDay, vnDayRange, vnTime } from '../src/time.js'
@@ -12,6 +12,7 @@ try {
   const groups = await rest('cs_zalo_groups?select=group_id,name&is_tracked=eq.true&order=name')
   const members = await all('cs_zalo_members?select=uid,display_name,is_staff', 'uid')
   const staff = new Map(members.filter((m) => m.is_staff).map((m) => [m.uid, m.display_name]))
+  const names = new Map(members.map((m) => [m.uid, m.display_name]))
   const out = []
   for (const g of groups) {
     const msgs = await all(`cs_zalo_messages?select=msg_id,sender_uid,is_self,sent_at,text,quote_text&group_id=eq.${enc(g.group_id)}&sent_at=gte.${enc(from)}&sent_at=lt.${enc(to)}`, 'sent_at,msg_id')
@@ -23,7 +24,7 @@ try {
       name: g.name,
       metrics: dayMetrics(msgs.map((m) => ({ sent_at: m.sent_at, staff: isStaff(m) }))),
       open_tasks: tasks,
-      transcript: msgs.map((m) => `[${vnTime(m.sent_at)}] ${isStaff(m) ? `Mềm (${staff.get(m.sender_uid) || 'NV'})` : 'Khách'}: ${m.text.slice(0, 800)}${m.quote_text ? ` (trả lời: "${m.quote_text.slice(0, 150)}")` : ''}`).join('\n'),
+      transcript: msgs.map((m) => `[${vnTime(m.sent_at)}] ${isStaff(m) ? `${m.is_self ? 'Chủ' : staff.get(m.sender_uid) || 'NV'} (Mềm)` : names.get(m.sender_uid) || 'Thành viên'}: ${m.text.slice(0, 800)}${m.quote_text ? ` (trả lời: "${m.quote_text.slice(0, 150)}")` : ''}`).join('\n'),
     })
   }
   console.log(JSON.stringify({ day, worker: st ?? null, tracked: groups.length, groups: out }, null, 1))

@@ -23,7 +23,14 @@ export interface ZaloGroup {
   last_staff_msg_at: string | null
 }
 export interface ZaloMember { uid: string; display_name: string; is_staff: boolean }
-export interface Issue { title: string; severity: 'thap' | 'vua' | 'cao'; unhappy: boolean }
+export interface Issue {
+  title: string
+  severity: 'thap' | 'vua' | 'cao'
+  unhappy: boolean
+  owner?: string | null
+  /** tin nhắn AI gợi ý để chủ gửi vào nhóm */
+  reply?: string | null
+}
 export interface DailySummary {
   group_id: string
   day: string
@@ -73,7 +80,7 @@ const demoGroups = (): ZaloGroup[] => [
   { group_id: 'g5', name: 'Gia đình', avatar: null, total_member: 9, is_tracked: false, last_msg_at: null, last_customer_msg_at: null, last_staff_msg_at: null },
 ]
 const demoDaily = (): DailySummary[] => [
-  { group_id: 'g1', day: D, mood: 'chua_on', summary: 'Khách đặt 40 phần xôi cho thứ 6, hỏi lại giá và hoá đơn VAT. Sáng nay giao trễ 20 phút, khách nhắc nhẹ.', issues: [{ title: 'Giao trễ 20 phút sáng nay', severity: 'vua', unhappy: true }, { title: 'Hỏi hoá đơn VAT chưa được trả lời', severity: 'vua', unhappy: false }], done: ['Đã xác nhận đơn 40 phần thứ 6'], advice: 'Xin lỗi khách về giao trễ và gửi hoá đơn VAT trong hôm nay.', customer_msgs: 14, staff_msgs: 6, unanswered: 1, reply_avg_min: 22, reply_max_min: 55 },
+  { group_id: 'g1', day: D, mood: 'chua_on', summary: 'Khách đặt 40 phần xôi cho thứ 6, hỏi lại giá và hoá đơn VAT. Sáng nay giao trễ 20 phút, khách nhắc nhẹ.', issues: [{ title: 'Giao trễ 20 phút sáng nay', severity: 'vua', unhappy: true, owner: 'Lan', reply: 'Dạ Mềm xin lỗi chị vì sáng nay giao trễ 20 phút ạ. Đơn thứ 6 bên em sẽ cho xe đi sớm hơn 30 phút để đảm bảo đúng giờ nha chị.' }, { title: 'Hỏi hoá đơn VAT chưa được trả lời', severity: 'vua', unhappy: false, owner: null, reply: 'Dạ bên Mềm xuất được VAT ạ. Chị gửi giúp em tên công ty, MST và email nhận hoá đơn, trong hôm nay em gửi chị nha.' }], done: ['Đã xác nhận đơn 40 phần thứ 6'], advice: 'Xin lỗi khách về giao trễ và gửi hoá đơn VAT trong hôm nay.', customer_msgs: 14, staff_msgs: 6, unanswered: 1, reply_avg_min: 22, reply_max_min: 55 },
   { group_id: 'g2', day: D, mood: 'tot', summary: 'Chốt menu tiệc 120 phần ngày 28/12, khách khen mẫu thử.', issues: [], done: ['Đã gửi báo giá', 'Đã chốt menu'], advice: '', customer_msgs: 9, staff_msgs: 11, unanswered: 0, reply_avg_min: 6, reply_max_min: 14 },
   { group_id: 'g3', day: D, mood: 'binh_thuong', summary: 'Đại lý báo số lượng đặt cho ngày mai.', issues: [], done: ['Đã nhận số lượng ngày mai'], advice: '', customer_msgs: 3, staff_msgs: 2, unanswered: 0, reply_avg_min: 9, reply_max_min: 9 },
   { group_id: 'g1', day: addDays(D, -1), mood: 'binh_thuong', summary: 'Khách hỏi thực đơn tuần sau.', issues: [], done: ['Đã gửi thực đơn'], advice: '', customer_msgs: 5, staff_msgs: 4, unanswered: 0, reply_avg_min: 12, reply_max_min: 20 },
@@ -147,6 +154,16 @@ export async function requestWorker(request: string): Promise<void> {
   if (isDemo) return
   const { error } = await sb().from('cs_zalo_status').update({ request }).eq('id', 1)
   if (error) throw error
+}
+
+/** Gửi tin vào nhóm qua worker (trong khoảng 10 giây). Mỗi lần một tin. */
+export async function sendToGroup(groupId: string, text: string): Promise<void> {
+  if (isDemo) return
+  const { data, error } = await sb().from('cs_zalo_status').select('request').eq('id', 1).single()
+  if (error) throw error
+  if (data?.request) throw new Error('Đang xử lý yêu cầu trước, chờ khoảng 10 giây rồi bấm gửi lại.')
+  const { error: e2 } = await sb().from('cs_zalo_status').update({ request: 'send:' + JSON.stringify({ g: groupId, t: text }) }).eq('id', 1)
+  if (e2) throw e2
 }
 
 export async function setTracked(groupId: string, is_tracked: boolean): Promise<void> {
