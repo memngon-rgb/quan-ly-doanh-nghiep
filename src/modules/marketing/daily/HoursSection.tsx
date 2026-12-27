@@ -1,21 +1,26 @@
 import { useState } from 'react'
 import { num, pct, short } from '../../../core/format'
 import { C_CUR, C_PREV, GroupBars, Legend, type BarGroup } from './charts'
-import { signedPct, toneColor } from './Launches'
-import type { HourReport, Period } from './types'
+import { hourSummary } from './hours'
+import { ddmm, signedPct, signedShort, toneColor } from './Launches'
+import type { HourReport, HourSplit, Period } from './types'
 
 const DOW = ['', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
 
-/** Giờ bán: cột theo giờ (kỳ này vs kỳ trước, TB mỗi ngày) + bản đồ nhiệt thứ × giờ + khung giờ. */
+/** Ngày có doanh thu nhưng chưa có số giờ. */
+const missText = (ds: string[]) => `${ds.slice(0, 6).map(ddmm).join(', ')}${ds.length > 6 ? ` và ${ds.length - 6} ngày nữa` : ''}`
+
+/** Giờ bán: cột theo giờ (kỳ này vs kỳ trước, TB mỗi ngày) + bản đồ nhiệt thứ × giờ + khung giờ + bảng chi tiết. */
 export default function HoursSection({ h, period }: { h: HourReport; period: Period }) {
   if (!h.hasData) {
     return (
       <div className="mem-card stack" style={{ gap: 6 }}>
         <div className="section-title">Giờ bán</div>
-        <div className="mem-caption" style={{ fontSize: 12.5 }}>Chưa có dữ liệu theo giờ. Cần chạy migration 0050_hourly_sales.sql và cập nhật script Google (MEM_WEB_SYNC) để ghi giờ hoá đơn từ file D5.</div>
+        <div className="mem-caption" style={{ fontSize: 12.5 }}>{h.missingDays.length ? `Có doanh thu nhưng chưa có số theo giờ ngày ${missText(h.missingDays)}. Dán bản mới MEM_WEB_SYNC.gs vào Apps Script rồi chạy memWEB_chayLai cho ngày thiếu.` : 'Kỳ này không có doanh thu nào theo giờ.'}</div>
       </div>
     )
   }
+  const s = hourSummary(h)
   const peakSet = new Map(h.peaks.map((p) => [p.hour, p]))
   const groups: BarGroup[] = h.points.map((p) => {
     const pk = peakSet.get(p.hour)
@@ -41,6 +46,16 @@ export default function HoursSection({ h, period }: { h: HourReport; period: Per
           ))}
         </div>
       </div>
+      {h.missingDays.length > 0 && <div className="mem-caption" style={{ color: '#9a6b14' }}>Chưa đủ số theo giờ ngày {missText(h.missingDays)}. Các số dưới đây chưa đại diện hết cả kỳ.</div>}
+      {s.top.length > 0 && (
+        <div style={{ fontSize: 13 }}>
+          Cao điểm <b>{s.top.map((x) => `${x}h`).join(', ')}</b> chiếm <b>{pct(s.topShare)}</b> bán lẻ
+          {s.low && <> · thấp nhất <b>{s.low.hour}h</b> ({short(s.low.cur)}/ngày)</>}
+          {s.drop && <> · hụt nhiều nhất <b>{s.drop.hour}h</b> <b style={{ color: toneColor(s.drop.d) }}>{signedShort(s.drop.d)}</b></>}
+          {s.rise && <> · tăng nhiều nhất <b>{s.rise.hour}h</b> <b style={{ color: toneColor(s.rise.d) }}>{signedShort(s.rise.d)}</b></>}
+          {h.prevDays > 0 ? <span className="mem-caption"> so {period.prevLabel}{h.prevDays !== h.days ? ` (${h.prevDays} ngày có số)` : ''}</span> : <span className="mem-caption"> · chưa có số giờ của {period.prevLabel} để so</span>}
+        </div>
+      )}
       <div className="rp-hours">
         <div className="stack" style={{ gap: 4 }}>
           <Legend items={[{ label: period.label, color: C_CUR }, { label: period.prevLabel, color: C_PREV }]} />
@@ -48,7 +63,76 @@ export default function HoursSection({ h, period }: { h: HourReport; period: Per
         </div>
         <Heat h={h} />
       </div>
+      <Detail h={h} period={period} />
     </div>
+  )
+}
+
+type DetailTab = 'hour' | 'channel' | 'branch'
+/** Bảng chi tiết từng giờ: tổng hợp, theo kênh, theo chi nhánh. Mọi số là TB mỗi ngày có số. */
+function Detail({ h, period }: { h: HourReport; period: Period }) {
+  const [tab, setTab] = useState<DetailTab>('hour')
+  const tabs: [DetailTab, string][] = [['hour', 'Từng giờ'], ['channel', 'Theo kênh']]
+  if (h.branches.length > 1) tabs.push(['branch', 'Theo chi nhánh'])
+  const t = tabs.some((x) => x[0] === tab) ? tab : 'hour'
+  const peak = new Set(h.peaks.map((p) => p.hour))
+  const chg = (a: number, b: number | null) => (b != null && b > 0 ? (a - b) / b : null)
+  const cmp = (v: number | null) => <td className="num" style={{ color: toneColor(v), fontWeight: 700 }}>{v == null ? '—' : signedPct(v)}</td>
+  const n1 = (v: number) => v.toLocaleString('vi-VN', { maximumFractionDigits: v < 10 ? 1 : 0 })
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="row" style={{ gap: 10 }}>
+        <div className="seg rp-seg-sm" role="tablist" aria-label="Chi tiết giờ bán">
+          {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={t === k} className={t === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+        </div>
+        <span className="mem-caption">Bán lẻ, thực nhận, TB mỗi ngày</span>
+      </div>
+      {t === 'hour' ? (
+        <div className="table-wrap"><table className="tbl keep">
+          <thead><tr>
+            <th>Giờ</th><th className="num">Doanh thu</th><th className="num">Tỉ trọng</th><th className="num" title={`So với ${period.prevLabel}`}>vs kỳ trước</th>
+            <th className="num">Đơn</th><th className="num" title={`Số đơn so với ${period.prevLabel}`}>Đơn vs kỳ trước</th><th className="num">TB/đơn</th>
+          </tr></thead>
+          <tbody>{h.points.map((p) => (
+            <tr key={p.hour} title={p.prev == null ? undefined : `${period.prevLabel}: ${short(p.prev)}/ngày · ${n1(p.prevOrders ?? 0)} đơn/ngày`}>
+              <td style={{ whiteSpace: 'nowrap' }}><b>{p.hour}h–{p.hour + 1}h</b>{peak.has(p.hour) && <span className="mem-tag mem-tag-success" style={{ marginLeft: 6 }}>Cao điểm</span>}</td>
+              <td className="num">{short(p.cur)}</td>
+              <td className="num">{pct(p.share)}</td>
+              {cmp(chg(p.cur, p.prev))}
+              <td className="num">{n1(p.curOrders)}</td>
+              {cmp(chg(p.curOrders, p.prevOrders))}
+              <td className="num">{p.aov == null ? '—' : short(p.aov)}</td>
+            </tr>
+          ))}</tbody>
+          <tfoot><tr>
+            <td><b>Cả ngày</b></td><td className="num"><b>{short(h.total.cur)}</b></td><td className="num">100%</td>{cmp(chg(h.total.cur, h.total.prev))}
+            <td className="num"><b>{n1(h.total.orders)}</b></td>{cmp(chg(h.total.orders, h.total.prevOrders))}<td className="num">{h.total.aov == null ? '—' : short(h.total.aov)}</td>
+          </tr></tfoot>
+        </table></div>
+      ) : <SplitTable h={h} rows={t === 'channel' ? h.channels : h.branches} />}
+    </div>
+  )
+}
+
+/** Giờ (dòng) × kênh hoặc chi nhánh (cột). Đậm nhạt tính trong từng cột để thấy cao điểm riêng của mỗi kênh. */
+function SplitTable({ h, rows }: { h: HourReport; rows: HourSplit[] }) {
+  if (!rows.length) return <div className="mem-caption">Không có doanh thu bán lẻ trong kỳ.</div>
+  return (
+    <div className="table-wrap"><table className="tbl keep">
+      <thead><tr><th>Giờ</th>{rows.map((s) => <th key={s.key} className="num">{s.label.replace(/^.*?\bCN\s+/i, '')}</th>)}</tr></thead>
+      <tbody>{h.points.map((p) => (
+        <tr key={p.hour}>
+          <td style={{ whiteSpace: 'nowrap' }}><b>{p.hour}h–{p.hour + 1}h</b></td>
+          {rows.map((s) => {
+            const v = s.byHour[p.hour]
+            const max = s.peak == null ? 0 : s.byHour[s.peak]
+            return <td key={s.key} className="num" title={s.total > 0 ? `${pct(v / s.total)} doanh thu của ${s.label}` : undefined}
+              style={{ background: v > 0 && max > 0 ? `rgba(18,102,78,${(0.3 * v / max).toFixed(2)})` : undefined, fontWeight: s.peak === p.hour ? 800 : undefined }}>{v ? short(v) : '—'}</td>
+          })}
+        </tr>
+      ))}</tbody>
+      <tfoot><tr><td><b>Cả ngày</b></td>{rows.map((s) => <td key={s.key} className="num"><b>{short(s.total)}</b></td>)}</tr></tfoot>
+    </table></div>
   )
 }
 

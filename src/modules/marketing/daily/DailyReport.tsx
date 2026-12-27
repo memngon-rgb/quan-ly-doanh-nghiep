@@ -5,7 +5,7 @@ import { Empty, ErrorBox, Loading, Modal, useAsync, useToast } from '../../../co
 import { latestSaleDate, listLaunches, loadDailyData, saveLaunch } from './api'
 import { itemCatalog, matchLaunch, type LaunchMatch } from './launchMatch'
 import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
-import { buildHourReport } from './hours'
+import { buildHourReport, hourSummary } from './hours'
 import HoursSection from './HoursSection'
 import { buildDrinkReport } from './drinks'
 import D5Check from './D5Check'
@@ -17,7 +17,7 @@ import Launches, { SectionError, ddmm, signedPct, signedShort, toneColor, weekda
 import { buildPeriodProducts, buildPeriodReport, buildShortInsights, makePeriod } from './period'
 import { STOP_DAYS, evaluateLaunch } from './products'
 import { buildDailyReport, withB2BAsChannel } from './report'
-import type { DailyData, Launch, Level, Mode, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass, ProductReport, ShortInsight } from './types'
+import type { DailyData, HourReport, Launch, Level, Mode, Period, PeriodCompare, PeriodReport, PeriodSegment, ProductClass, ProductReport, ShortInsight } from './types'
 
 const LEVEL: Record<Level, { label: string; color: string; bg: string; ink: string }> = {
   alarm: { label: 'Báo động', color: 'var(--mem-danger)', bg: '#fff0ec', ink: '#b3261e' },
@@ -370,6 +370,14 @@ function periodText(r: PeriodReport, ins: ShortInsight[], scope: string): string
   return lines.slice(0, 10).join('\n')
 }
 
+/** Dòng giờ bán trong đoạn chép gửi Zalo. */
+function hoursText(h: HourReport): string {
+  const s = hourSummary(h)
+  return `\nGiờ bán: cao điểm ${s.top.map((x) => `${x}h`).join(', ')} (${pct(s.topShare)} bán lẻ)` +
+    (s.drop ? `, hụt nhiều nhất ${s.drop.hour}h (${signedShort(s.drop.d)}/ngày)` : '') +
+    (h.missingDays.length ? `, thiếu số giờ ngày ${h.missingDays.map(ddmm).join(', ')}` : '')
+}
+
 /** Marketing · Báo cáo kinh doanh: ngày / tuần / tháng. */
 export default function DailyReport() {
   const { branches, can } = useAuth()
@@ -460,7 +468,7 @@ export default function DailyReport() {
     const report = safe(() => buildPeriodReport(view, mode, date, branchNames))
     const per = report.v?.period ?? period.v // kỳ thật (tuần/tháng có thể lùi về ngày cuối có số)
     const products = per ? safe(() => buildPeriodProducts(view, per)) : fail<ProductReport>(period.err)
-    const hours = per ? safe(() => buildHourReport(ready.hours ?? [], per)) : fail<ReturnType<typeof buildHourReport>>(period.err)
+    const hours = per ? safe(() => buildHourReport(ready.hours ?? [], per, ready.channels, branchNames)) : fail<ReturnType<typeof buildHourReport>>(period.err)
     const to = per?.to ?? date
     const evals: LaunchEval[] = (launchList ?? []).filter((l) => l.is_active && l.item_codes.length > 0 && l.launch_date != null && l.launch_date <= to).map((l) => {
       const r = safe(() => evaluateLaunch(ready, l, to))
@@ -482,6 +490,7 @@ export default function DailyReport() {
       const fc = mode === 'day' ? calc.daily?.v?.forecast : null
       return periodText(calc.report.v, calc.insights.v ?? [], scope) +
         (fc ? `\nDự báo ${weekday(fc.date)} ${ddmm(fc.date)}: ~${short(fc.expected)}` : '') +
+        (calc.hours.v?.peaks.length ? hoursText(calc.hours.v) : '') +
         (calc.drinks.v?.per100 != null ? `\nBán kèm nước: ${calc.drinks.v.per100.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%${calc.drinks.v.delta != null ? ` (${calc.drinks.v.delta >= 0 ? '+' : '−'}${Math.abs(calc.drinks.v.delta).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} điểm so ${calc.drinks.v.from === calc.drinks.v.to ? 'cùng thứ tuần trước' : 'kỳ trước'})` : ''}` : '')
     })
     if (!t.v) { toast('Chưa tạo được nội dung báo cáo', true); return }
