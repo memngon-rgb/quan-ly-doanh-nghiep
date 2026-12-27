@@ -109,8 +109,9 @@ export interface ProductReport {
   stopped: { code: string; name: string; lastSeen: string | null }[]
 }
 
-/** hit: ngày đó đạt mọi mục tiêu đã đặt (null = chưa đặt mục tiêu hoặc ngày chưa có số bán lẻ) */
-export interface LaunchPoint { date: string; qty: number; revenue: number; attach: number | null; hit: boolean | null }
+/** hasData: ngày đó đã có số món D5 (false = chưa có số, khác với bán 0 phần).
+ *  hit: ngày đó đạt mọi mục tiêu đã đặt (null = chưa đặt mục tiêu hoặc ngày chưa có số bán lẻ) */
+export interface LaunchPoint { date: string; hasData: boolean; qty: number; revenue: number; attach: number | null; hit: boolean | null }
 export interface LaunchResult {
   launch: Launch
   days: number                       // số ngày từ ngày ra mắt đến D (tính cả hai đầu)

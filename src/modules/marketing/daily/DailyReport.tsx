@@ -4,7 +4,7 @@ import { addDays, iso, num, pct, short, vnDate } from '../../../core/format'
 import { Empty, ErrorBox, Loading, Modal, useAsync, useToast } from '../../../core/ui'
 import { latestSaleDate, listLaunches, loadDailyData, saveLaunch } from './api'
 import { itemCatalog, matchLaunch, type LaunchMatch } from './launchMatch'
-import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, LineChart, type BarGroup } from './charts'
+import { C_AVG, C_CUR, C_PREV, GroupBars, Legend, type BarGroup } from './charts'
 import { buildHourReport } from './hours'
 import HoursSection from './HoursSection'
 import { buildDrinkReport } from './drinks'
@@ -195,20 +195,19 @@ function TrendCard({ r, mode }: { r: PeriodReport; mode: Mode }) {
     })
     chart = <GroupBars groups={groups} ariaLabel="Doanh thu bán lẻ 12 tuần gần nhất" />
   } else {
-    legend = <Legend items={[{ label: `Tháng ${mNow}`, color: C_CUR, kind: 'line' }, { label: `Tháng ${mPrev}`, color: C_PREV, kind: 'line' }]} />
-    const pts = r.cumulative
-    chart = (
-      <LineChart xs={pts.map((p) => p.day)} ariaLabel="Doanh thu bán lẻ lũy kế theo ngày trong tháng"
-        series={[{ key: 'prev', label: `T${mPrev}`, color: C_PREV, values: pts.map((p) => p.prev) }, { key: 'cur', label: `T${mNow}`, color: C_CUR, values: pts.map((p) => p.cur) }]}
-        info={(i) => {
-          const p = pts[i]
-          return (
-            <><b>Ngày {p.day}</b>: tháng {mNow} {p.cur == null ? <span className="m">chưa có</span> : short(p.cur)}
-              <span className="m"> · tháng {mPrev} {p.prev == null ? '—' : short(p.prev)}</span>
-              {p.cur != null && p.prev ? <b style={{ color: toneColor(p.cur - p.prev) }}> {signedPct((p.cur - p.prev) / p.prev)}</b> : null}</>
-          )
-        }} />
-    )
+    legend = <Legend items={[{ label: `Tháng ${mNow}`, color: C_CUR }, { label: `Tháng ${mPrev}`, color: C_PREV }]} />
+    const lastCur = r.cumulative.reduce((m, p) => (p.cur != null ? p.day : m), 0)
+    const groups: BarGroup[] = r.cumulative.map((p) => ({
+      key: String(p.day), label: String(p.day), hl: p.day === lastCur,
+      bars: [{ v: p.cur, color: C_CUR }, { v: p.prev, color: C_PREV }],
+      top: p.cur != null ? short(p.cur) : undefined,
+      info: (
+        <><b>Đến ngày {p.day}</b>: tháng {mNow} {p.cur == null ? <span className="m">chưa có</span> : short(p.cur)}
+          <span className="m"> · tháng {mPrev} {p.prev == null ? '—' : short(p.prev)}</span>
+          {p.cur != null && p.prev ? <b style={{ color: toneColor(p.cur - p.prev) }}> {signedPct((p.cur - p.prev) / p.prev)}</b> : null}</>
+      ),
+    }))
+    chart = <GroupBars groups={groups} ariaLabel="Doanh thu bán lẻ lũy kế theo ngày trong tháng" />
   }
   return (
     <div className="mem-card stack" style={{ gap: 6 }}>

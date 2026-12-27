@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { short } from '../../../core/format'
 
 /* Biểu đồ SVG tự vẽ cho Báo cáo kinh doanh: vẽ theo đúng bề rộng thật (đo bằng ResizeObserver) nên chữ không bị co. */
@@ -54,6 +54,7 @@ export interface BarGroup {
   top?: string                // nhãn trên đầu nhóm
   showTop?: boolean           // luôn hiện nhãn trên đầu (mặc định chỉ khi trỏ chuột / nhóm nổi bật)
   hl?: boolean                // nhóm nổi bật (ngày/tuần đang xem)
+  na?: boolean                // chưa có số (khác bằng 0): vẽ ô gạch chéo
   info: ReactNode             // dòng chi tiết khi trỏ chuột
 }
 
@@ -63,6 +64,7 @@ export function GroupBars({ groups, height = 240, fmt = short, ariaLabel, emptyI
 }) {
   const [ref, w] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
+  const naId = useId()
   const padL = 46, padR = 6, padT = 20, padB = groups.some((g) => g.sub) ? 34 : 22
   const ph = height - padT - padB
   const max = Math.max(0, ...groups.flatMap((g) => [...g.bars.flatMap((b) => [b.v ?? 0, b.ghost ?? 0]), g.tick ?? 0]))
@@ -80,6 +82,7 @@ export function GroupBars({ groups, height = 240, fmt = short, ariaLabel, emptyI
       <div ref={ref} style={{ width: '100%' }}>
         {w > 0 && (
           <svg className="rp-svg" width={w} height={height} role="img" aria-label={ariaLabel} onMouseLeave={() => setHover(null)}>
+            <defs><pattern id={naId} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1={0} y1={0} x2={0} y2={6} stroke="#d6ddd8" strokeWidth={2} /></pattern></defs>
             {ys.map((t) => (
               <g key={t}>
                 <line x1={padL} x2={w - padR} y1={y(t)} y2={y(t)} stroke={t === 0 ? '#d5ddd5' : C_GRID} />
@@ -101,6 +104,7 @@ export function GroupBars({ groups, height = 240, fmt = short, ariaLabel, emptyI
               return (
                 <g key={g.key}>
                   {(on || g.hl) && <rect x={x0 + 1} y={padT - 16} width={gw - 2} height={ph + 16} rx={6} fill={g.hl && !on ? '#f4f8f3' : C_HOVER} />}
+                  {g.na && <rect x={bx} y={padT + ph * 0.6} width={totalW} height={ph * 0.4} fill={`url(#${naId})`} />}
                   {g.bars.map((b, k) => {
                     const x = bx + k * (bw + 2)
                     return (
@@ -135,98 +139,13 @@ export function GroupBars({ groups, height = 240, fmt = short, ariaLabel, emptyI
   )
 }
 
-export interface LineSeries { key: string; label: string; color: string; dash?: string; values: (number | null)[] }
-
-/** Biểu đồ đường (vd lũy kế theo ngày trong tháng). xs = nhãn trục hoành theo từng điểm (1..n). */
-export function LineChart({ xs, series, height = 240, xTickEvery = 5, info, ariaLabel, fmt = short }: {
-  xs: number[]; series: LineSeries[]; height?: number; xTickEvery?: number
-  info: (i: number) => ReactNode; ariaLabel: string; fmt?: (n: number) => string
-}) {
-  const [ref, w] = useWidth<HTMLDivElement>()
-  const [hover, setHover] = useState<number | null>(null)
-  const padL = 46, padR = 70, padT = 12, padB = 22
-  const ph = height - padT - padB
-  const max = Math.max(0, ...series.flatMap((s) => s.values.map((v) => v ?? 0)))
-  const ys = ticks(max)
-  const top = ys[ys.length - 1]
-  const n = xs.length
-  const pw = Math.max(1, w - padL - padR)
-  const x = (i: number) => padL + (n > 1 ? (i / (n - 1)) * pw : pw / 2)
-  const y = (v: number) => padT + ph - (v / top) * ph
-  const lastIdx = (vals: (number | null)[]) => { for (let i = vals.length - 1; i >= 0; i--) if (vals[i] != null) return i; return -1 }
-  const defIdx = series.length ? lastIdx(series[series.length - 1].values) : -1
-  const at = hover ?? (defIdx >= 0 ? defIdx : null)
-  // nhãn cuối đường: giãn cách để không chồng nhau
-  const ends = series.map((s) => { const i = lastIdx(s.values); return { s, i, yy: i >= 0 ? y(s.values[i]!) : 0 } }).filter((e) => e.i >= 0)
-  ends.sort((a, b) => a.yy - b.yy)
-  for (let k = 1; k < ends.length; k++) if (ends[k].yy - ends[k - 1].yy < 24) ends[k].yy = ends[k - 1].yy + 24
-  function move(e: React.MouseEvent<SVGSVGElement>) {
-    const r = e.currentTarget.getBoundingClientRect()
-    const i = Math.round(((e.clientX - r.left - padL) / pw) * (n - 1))
-    setHover(Math.max(0, Math.min(n - 1, i)))
-  }
-  return (
-    <div className="stack" style={{ gap: 4 }}>
-      <div className="rp-info">{at != null ? info(at) : null}</div>
-      <div ref={ref} style={{ width: '100%' }}>
-        {w > 0 && (
-          <svg className="rp-svg" width={w} height={height} role="img" aria-label={ariaLabel} onMouseMove={move} onMouseLeave={() => setHover(null)}>
-            {ys.map((t) => (
-              <g key={t}>
-                <line x1={padL} x2={padL + pw} y1={y(t)} y2={y(t)} stroke={t === 0 ? '#d5ddd5' : C_GRID} />
-                <text x={padL - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10.5} fill={C_MUTED}>{t === 0 ? '0' : fmt(t)}</text>
-              </g>
-            ))}
-            {xs.map((d, i) => (d === 1 || d % xTickEvery === 0) && (
-              <text key={i} x={x(i)} y={padT + ph + 15} textAnchor="middle" fontSize={10.5} fill={C_MUTED}>{d}</text>
-            ))}
-            {at != null && <line x1={x(at)} x2={x(at)} y1={padT} y2={padT + ph} stroke="#c9d3ca" />}
-            {series.map((s) => {
-              const pts = s.values.map((v, i) => (v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`))
-              const segs: string[] = []
-              let cur: string[] = []
-              pts.forEach((p) => { if (p) cur.push(p); else if (cur.length) { segs.push(cur.join(' ')); cur = [] } })
-              if (cur.length) segs.push(cur.join(' '))
-              return segs.map((sg, k) => <polyline key={`${s.key}${k}`} points={sg} fill="none" stroke={s.color} strokeWidth={2} strokeDasharray={s.dash} strokeLinejoin="round" strokeLinecap="round" />)
-            })}
-            {at != null && series.map((s) => s.values[at] != null && (
-              <circle key={s.key} cx={x(at)} cy={y(s.values[at]!)} r={4} fill={s.color} stroke="#fff" strokeWidth={2} />
-            ))}
-            {ends.map((e) => (
-              <g key={e.s.key}>
-                <text x={x(e.i) + 8} y={e.yy - 1} fontSize={11} fontWeight={800} fill={C_AVG}>{fmt(e.s.values[e.i]!)}</text>
-                <text x={x(e.i) + 8} y={e.yy + 11} fontSize={10} fill={C_MUTED}>{e.s.label}</text>
-              </g>
-            ))}
-          </svg>
-        )}
-      </div>
-    </div>
-  )
-}
-
-/** Đường nhỏ (sparkline) cho thẻ sản phẩm mới. */
-export function Sparkline({ values, width = 120, height = 30, title }: { values: number[]; width?: number; height?: number; title?: string }) {
-  if (values.length < 2) return <span className="mem-caption">—</span>
-  const max = Math.max(1, ...values)
-  const pts = values.map((v, i) => `${((i / (values.length - 1)) * (width - 4) + 2).toFixed(1)},${(height - 3 - (v / max) * (height - 6)).toFixed(1)}`)
-  const last = pts[pts.length - 1].split(',')
-  return (
-    <svg width={width} height={height} role="img" aria-label={title} style={{ display: 'block' }}>
-      {title && <title>{title}</title>}
-      <polyline points={pts.join(' ')} fill="none" stroke={C_CUR} strokeWidth={1.6} strokeLinejoin="round" />
-      <circle cx={last[0]} cy={last[1]} r={2.5} fill={C_CUR} />
-    </svg>
-  )
-}
-
 /** Chú thích gọn trên đầu thẻ biểu đồ. */
-export function Legend({ items }: { items: { label: string; color: string; kind?: 'bar' | 'tick' | 'line' | 'dash' }[] }) {
+export function Legend({ items }: { items: { label: string; color: string; kind?: 'bar' | 'tick' | 'dash' }[] }) {
   return (
     <div className="legend" style={{ flexWrap: 'wrap', gap: '4px 12px', fontSize: 11.5 }}>
       {items.map((it) => (
         <span key={it.label} style={{ whiteSpace: 'nowrap' }}>
-          <i style={it.kind === 'tick' || it.kind === 'line' ? { background: it.color, height: 2, width: 12, verticalAlign: 'middle', borderRadius: 1 }
+          <i style={it.kind === 'tick' ? { background: it.color, height: 2, width: 12, verticalAlign: 'middle', borderRadius: 1 }
             : it.kind === 'dash' ? { border: `1px dashed ${it.color}`, background: 'none', boxSizing: 'border-box' } : { background: it.color }} />
           {it.label}
         </span>
