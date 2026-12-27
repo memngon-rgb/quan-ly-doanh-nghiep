@@ -226,21 +226,32 @@ export interface HourPoint {
   cur: number          // TB doanh thu bán lẻ mỗi ngày ở giờ này trong kỳ
   prev: number | null  // TB mỗi ngày ở giờ này trong kỳ so sánh (prevFrom..prevTo)
   curOrders: number    // TB số đơn mỗi ngày
+  prevOrders: number | null
+  aov: number | null   // doanh thu / đơn ở giờ này trong kỳ (null = không có đơn)
   share: number        // tỉ trọng doanh thu của giờ này trong kỳ
 }
 export interface HeatCell { dow: number; hour: number; avg: number }  // dow 1=T2..7=CN; TB doanh thu bán lẻ của ô trong 28 ngày đến `to`
 export interface HourReport {
   hasData: boolean
   days: number                         // số ngày có dữ liệu giờ trong kỳ
+  prevDays: number                     // số ngày có dữ liệu giờ trong kỳ so sánh (0 = chưa so được)
+  /** Ngày trong kỳ CÓ doanh thu (kể cả chỉ một chi nhánh) nhưng chưa có số theo giờ; khác với ngày bán 0 đồng */
+  missingDays: string[]
+  /** Tổng bán lẻ TB mỗi ngày của kỳ (mọi giờ, kể cả giờ ngoài firstHour..lastHour) */
+  total: { cur: number; prev: number | null; orders: number; prevOrders: number | null; aov: number | null }
   firstHour: number; lastHour: number  // khoảng giờ có bán (để vẽ gọn)
   points: HourPoint[]                  // firstHour..lastHour
   peaks: { hour: number; share: number }[]   // 3 giờ cao điểm nhất
   heat: HeatCell[]; heatMax: number
   /** Thay đổi lớn nhất theo khung giờ so với kỳ trước (khung = sáng 6–10, trưa 10–14, chiều 14–17, tối 17–22) */
   slots: { key: string; label: string; cur: number; prev: number | null; pct: number | null }[]
+  /** Giờ × kênh (đã gộp nhóm) và giờ × chi nhánh (key = branch_id), xếp theo doanh thu giảm dần */
+  channels: HourSplit[]; branches: HourSplit[]
 }
-/** hours.ts export */
-export type BuildHourReport = (hours: HourRow[], period: Period) => HourReport
+/** Một kênh / chi nhánh tách theo giờ. byHour[0..23] = TB doanh thu bán lẻ mỗi ngày trong kỳ. */
+export interface HourSplit { key: string; label: string; total: number; byHour: number[]; peak: number | null }
+/** hours.ts export. channels: để biết ngày nào có doanh thu mà thiếu số giờ */
+export type BuildHourReport = (hours: HourRow[], period: Period, channels: ChannelDay[], branchNames: Map<string, string>) => HourReport
 
 /* ================================================================ SOCIAL ↔ DOANH THU */
 
