@@ -1,7 +1,7 @@
-import { addDays } from '../../../core/format'
+import { addDays, today } from '../../../core/format'
 import { isDemo } from '../../../core/supabase'
 import { useAsync } from '../../../core/ui'
-import { latestSaleDate, loadDailyData } from './api'
+import { loadDailyData } from './api'
 import { ddmm } from './Launches'
 import type { DailyData } from './types'
 
@@ -29,14 +29,31 @@ export function d5Gaps(data: DailyData): D5Gap[] {
   return [...out].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, p]) => ({ date, parts: [...p] }))
 }
 
+/** Ngày cuối phải có số: hôm qua theo giờ Việt Nam; trước 10h sáng thì hôm kia (D5 về khoảng 8h, dự phòng 9h23). */
+export function d5Due(now = new Date()): string {
+  const vn = new Date(now.getTime() + 7 * 3600e3)
+  return addDays(vn.toISOString().slice(0, 10), vn.getUTCHours() < 10 ? -2 : -1)
+}
+
+/** Ngày trong [from, to] không có dòng doanh thu nào: luồng D5 dừng hẳn, hoặc quán nghỉ bán. */
+export function d5NoSales(data: DailyData, from: string, to: string): D5Gap[] {
+  const has = new Set(data.channels.map((r) => r.sale_date)), out: D5Gap[] = []
+  for (let d = from; d <= to; d = addDays(d, 1)) if (!has.has(d)) out.push({ date: d, parts: ['doanh thu (hoặc quán nghỉ)'] })
+  return out
+}
+
 /** Cảnh báo khi 7 ngày gần nhất chưa lấy đủ dữ liệu D5. Đủ thì không hiện gì. */
 export default function D5Check() {
   const d = useAsync(async () => {
-    const to = isDemo ? null : await latestSaleDate()
-    return to ? d5Gaps(await loadDailyData(addDays(to, -6), to, '')) : []
+    if (isDemo) return []
+    // Mốc là ngày theo lịch, không phải ngày mới nhất trên web: luồng D5 dừng hẳn thì vẫn phải báo
+    const due = d5Due(), from = addDays(due, -6)
+    const data = await loadDailyData(from, today(), '')
+    return [...d5NoSales(data, from, due), ...d5Gaps(data)]
   }, [])
+  if (d.error) return <div className="alert bad" role="alert"><b>Chưa kiểm được D5 có đủ hay không.</b> Tải lại trang để thử lại.</div>
   if (!d.data?.length) return null
   const by = new Map<string, string[]>()
   for (const g of d.data) for (const p of g.parts) by.set(p, [...(by.get(p) ?? []), ddmm(g.date)])
-  return <div className="alert bad" role="alert"><b>D5 chưa lấy đủ:</b> {[...by].map(([p, ds]) => `${p} ngày ${ds.join(', ')}`).join(' · ')}. Biểu đồ dùng các số này sẽ thiếu. Xem nhật ký chạy MEM_WEB_SYNC trong Apps Script.</div>
+  return <div className="alert bad" role="alert"><b>D5 chưa lấy đủ:</b> {[...by].map(([p, ds]) => `${p} ngày ${ds.join(', ')}`).join(' · ')}. Biểu đồ dùng các số này sẽ thiếu. Hệ thống tự ghi bù lúc 9h23 và 12h23; sau đó vẫn báo thì xem nhật ký MEM_WEB_SYNC trong Apps Script.</div>
 }

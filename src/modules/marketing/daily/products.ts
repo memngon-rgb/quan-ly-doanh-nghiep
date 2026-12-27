@@ -232,7 +232,13 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     qtyByDay.set(r.sale_date, e)
   }
   const series: LaunchPoint[] = []
+  // Ngày có doanh thu nhưng chưa có số món = CHƯA CÓ SỐ, không phải bán 0 phần: bỏ khỏi chuỗi và nói rõ
+  const itemDays = new Set(data.items.map((r) => r.sale_date))
+  const channelDays = new Set(data.channels.map((r) => r.sale_date))
+  const noData: string[] = []
+  if (L) for (let d = L; d <= date; d = addDays(d, 1)) if (channelDays.has(d) && !itemDays.has(d)) noData.push(d)
   if (L) for (let d = L; d <= D; d = addDays(d, 1)) {
+    if (noData.includes(d)) continue
     const e = qtyByDay.get(d) ?? { qty: 0, revenue: 0 }
     const orders = byDay.get(d)?.orders
     const hit = (tQty == null && tRev == null) || orders == null ? null : (tQty == null || e.qty >= tQty) && (tRev == null || e.revenue >= tRev)
@@ -331,7 +337,8 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     if (retailBefore != null && retailAfter != null)
       reasons.push(`Doanh thu bán lẻ/ngày trước và sau ra mắt: ${short(retailBefore)} → ${short(retailAfter)} (chỉ tham khảo).`)
   }
-  if (date !== D && days > 0) reasons.push(`Dữ liệu món mới có đến ${vnDate(D).slice(0, 5)}.`)
+  if (noData.length) reasons.unshift(`Thiếu số món ${noData.length} ngày (${noData.map((d) => vnDate(d).slice(0, 5)).join(', ')}): chưa tính các ngày này.`)
+  else if (date !== D && days > 0) reasons.push(`Dữ liệu món mới có đến ${vnDate(D).slice(0, 5)}.`)
 
   return {
     launch, days, series,
