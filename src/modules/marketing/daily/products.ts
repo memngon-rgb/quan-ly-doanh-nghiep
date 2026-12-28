@@ -231,12 +231,13 @@ export const evaluateLaunch: EvaluateLaunch = (data, launch, date) => {
     e.qty += fin(r.qty); e.revenue += fin(r.revenue)
     qtyByDay.set(r.sale_date, e)
   }
+  const itemDays = new Set(retail.map((r) => r.sale_date))
   const series: LaunchPoint[] = []
   if (L) for (let d = L; d <= D; d = addDays(d, 1)) {
     const e = qtyByDay.get(d) ?? { qty: 0, revenue: 0 }
     const orders = byDay.get(d)?.orders
     const hit = (tQty == null && tRev == null) || orders == null ? null : (tQty == null || e.qty >= tQty) && (tRev == null || e.revenue >= tRev)
-    series.push({ date: d, qty: e.qty, revenue: e.revenue, attach: orders != null && orders > 0 ? e.qty / orders : null, hit })
+    series.push({ date: d, qty: e.qty, revenue: e.revenue, attach: orders != null && orders > 0 ? e.qty / orders : null, hit, noData: !itemDays.has(d) })
   }
   const days = series.length
   const qtyTotal = series.reduce((s, p) => s + p.qty, 0)

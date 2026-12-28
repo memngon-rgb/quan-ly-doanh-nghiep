@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { addDays, num, pct, short, today, vnDate } from '../../../core/format'
 import { Modal, errText, useToast } from '../../../core/ui'
 import { deleteLaunch, saveLaunch } from './api'
-import { Sparkline } from './charts'
+import { MiniBars } from './charts'
 import { itemCatalog, matchLaunch } from './launchMatch'
 import type { DailyData, Launch, LaunchResult } from './types'
 
@@ -42,7 +42,7 @@ const VERDICT: Record<LaunchResult['verdict'], { label: string; cls: string }> =
 
 export interface LaunchEval { launch: Launch; result: LaunchResult | null; error: unknown }
 
-/** Sản phẩm mới: mỗi món một dòng gọn (đánh giá, 3 con số, đường số phần/ngày, lý do chính) + thêm/sửa/xóa. */
+/** Sản phẩm mới: mỗi món một dòng gọn (đánh giá, 3 con số, cột số phần/ngày, lý do chính) + thêm/sửa/xóa. */
 export default function Launches({ data, date, launches, launchesError, evals, reload, canEdit }: {
   data: DailyData; date: string; launches: Launch[] | null; launchesError: unknown; evals: LaunchEval[]; reload: () => void; canEdit: boolean
 }) {
@@ -122,7 +122,11 @@ function LaunchRow({ ev, actions }: { ev: LaunchEval; actions: ReactNode }) {
                 : `TB 7 ngày gần nhất so với mục tiêu${targetText(l)}${r.hitDays7 != null ? ` · đạt ${r.hitDays7}/${r.days7} ngày` : ''}`)}
           </div>
           <div style={{ gridArea: 'spark' }}>
-            <Sparkline values={r.series.map((p) => p.qty)} title={r.series.length ? `Số phần/ngày ${ddmm(r.series[0].date)}–${ddmm(r.series[r.series.length - 1].date)}` : undefined} />
+            <MiniBars target={l.target_qty_per_day} ariaLabel={`Số phần bán mỗi ngày của ${l.name}, ${Math.min(14, r.series.length)} ngày gần nhất`}
+              bars={r.series.slice(-14).map((p) => ({
+                key: p.date, label: ddmm(p.date), v: p.noData ? null : p.qty,
+                title: `${weekdayShort(p.date)} ${ddmm(p.date)}: ${p.noData ? 'chưa có số' : `${num(p.qty)} phần · ${short(p.revenue)}`}`,
+              }))} />
           </div>
           <div style={{ gridArea: 'why', fontSize: 12.5, color: '#4a5d55', minWidth: 0 }} title={r.reasons.join('\n')}>
             {r.reasons[0] ?? ''}
@@ -150,8 +154,8 @@ function DayTable({ r, l }: { r: LaunchResult; l: Launch }) {
       <tbody>{rows.map((p) => (
         <tr key={p.date}>
           <td style={{ whiteSpace: 'nowrap' }}>{weekdayShort(p.date)} {ddmm(p.date)}</td>
-          <td className="num">{num(p.qty)}</td>
-          <td className="num">{short(p.revenue)}</td>
+          <td className="num">{p.noData ? '–' : num(p.qty)}</td>
+          <td className="num">{p.noData ? '–' : short(p.revenue)}</td>
           {tq != null && <td className="num">{pct(Math.round((p.qty / tq) * 100) / 100)}</td>}
           {tr != null && <td className="num">{pct(Math.round((p.revenue / tr) * 100) / 100)}</td>}
           {(tq != null || tr != null) && <td>{p.hit == null ? <span className="mem-caption">chưa có số</span> : p.hit

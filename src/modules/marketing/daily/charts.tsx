@@ -205,18 +205,42 @@ export function LineChart({ xs, series, height = 240, xTickEvery = 5, info, aria
   )
 }
 
-/** Đường nhỏ (sparkline) cho thẻ sản phẩm mới. */
-export function Sparkline({ values, width = 120, height = 30, title }: { values: number[]; width?: number; height?: number; title?: string }) {
-  if (values.length < 2) return <span className="mem-caption">—</span>
-  const max = Math.max(1, ...values)
-  const pts = values.map((v, i) => `${((i / (values.length - 1)) * (width - 4) + 2).toFixed(1)},${(height - 3 - (v / max) * (height - 6)).toFixed(1)}`)
-  const last = pts[pts.length - 1].split(',')
+/** Cột nhỏ theo ngày, co theo bề rộng khung: số trên đầu cột, ngày ở đáy; cột cuối (ngày mới nhất) tô đậm. v = null: chưa có số (gạch ngang), khác với 0. */
+export function MiniBars({ bars, target, height = 72, ariaLabel }: {
+  bars: { key: string; label: string; v: number | null; title: string }[]; target?: number | null; height?: number; ariaLabel: string
+}) {
+  const [ref, w] = useWidth<HTMLDivElement>()
+  const padT = 14, padB = 14, ph = height - padT - padB, base = padT + ph
+  const max = Math.max(1, target ?? 0, ...bars.map((b) => b.v ?? 0))
+  const slot = bars.length ? Math.min(44, w / bars.length) : 0
+  const bw = Math.max(2, Math.min(24, slot * 0.68))
+  const every = Math.max(1, Math.ceil(30 / Math.max(slot, 1)))  // nhãn ngày thưa ra khi hẹp, luôn giữ ngày cuối
+  const last = bars.length - 1
+  const fits = slot >= String(Math.round(max)).length * 6.5 + 3  // đủ chỗ ghi số trên mọi cột
   return (
-    <svg width={width} height={height} role="img" aria-label={title} style={{ display: 'block' }}>
-      {title && <title>{title}</title>}
-      <polyline points={pts.join(' ')} fill="none" stroke={C_CUR} strokeWidth={1.6} strokeLinejoin="round" />
-      <circle cx={last[0]} cy={last[1]} r={2.5} fill={C_CUR} />
-    </svg>
+    <div ref={ref} style={{ minWidth: 0 }}>
+      {w > 0 && bars.length > 0 && (
+        <svg className="rp-svg" width={w} height={height} role="img" aria-label={ariaLabel}>
+          <line x1={0} x2={slot * bars.length} y1={base + 0.5} y2={base + 0.5} stroke={C_GRID} />
+          {bars.map((b, i) => {
+            const h = b.v == null ? 0 : (Math.max(0, b.v) / max) * ph
+            return <path key={b.key} d={barPath(slot * (i + 0.5) - bw / 2, base - h, bw, h)} fill={i === last ? C_CUR : C_PREV} />
+          })}
+          {target != null && target > 0 && <line x1={0} x2={slot * bars.length} y1={base - (target / max) * ph} y2={base - (target / max) * ph} stroke={C_AVG} strokeDasharray="3 3" strokeOpacity={0.55} />}
+          {bars.map((b, i) => {
+            const cx = slot * (i + 0.5), h = b.v == null ? 0 : (Math.max(0, b.v) / max) * ph
+            return (
+              <g key={b.key}>
+                <title>{b.title}</title>
+                <rect x={slot * i} y={0} width={slot} height={height} fill="transparent" />
+                {(fits || i === last) && <text x={cx} y={base - h - 4} textAnchor="middle" fontSize={10.5} fontWeight={i === last ? 800 : 600} fill={b.v == null ? C_MUTED : C_AVG} stroke="#fff" strokeWidth={3} paintOrder="stroke">{b.v == null ? '–' : Math.round(b.v).toLocaleString('vi-VN')}</text>}
+                {(last - i) % every === 0 && <text x={cx} y={height - 2} textAnchor="middle" fontSize={9.5} fill={C_MUTED}>{b.label}</text>}
+              </g>
+            )
+          })}
+        </svg>
+      )}
+    </div>
   )
 }
 
