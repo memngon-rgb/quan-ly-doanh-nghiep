@@ -102,7 +102,7 @@ export default function Dashboard() {
             </div>
             <div className="mem-caption" style={{ lineHeight: 1.7, textAlign: 'right' }}>
               Cost NVL chưa VAT <b>{money(f.cost)}</b> / Doanh thu chưa VAT <b>{money(f.revenueEx)}</b>
-              {fc.data.vatEstimated && <> (VAT tạm tính 8%)</>}<br />
+              {fc.data.vatEstimated && <> (VAT tạm tính {fc.data.vatEstimated})</>}<br />
               Nếu so với doanh thu có VAT: {pct(f.pGross)}<br />
               <Link to="/kho/gia-von">Xem từng món →</Link>
             </div>

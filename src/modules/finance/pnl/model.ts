@@ -5,6 +5,8 @@
  * - Ngày còn lại: dự báo theo trung bình N ngày gần nhất × hệ số kịch bản.
  * Không phân bổ chi phí bếp tổng / văn phòng về cửa hàng (giữ riêng như form T11).
  */
+import { shiftMonth } from '../../../core/format'
+import { vatShare } from '../../../core/vat'
 import { normText } from '../ipos'
 import type { Category } from '../types'
 import { CHANNELS, ROWS, STORES, UNITS, computeTotals, val, type Channel, type Unit, type Values } from './template'
@@ -212,7 +214,9 @@ export function compute(live: Live, d: Drivers, base: Values | null): Result {
       const f = live.food[u]?.[day]
       if (f) { fNet += dn; fCost += f }
     }
-    vatRate[u] = net > 0 ? vat / net : base && val(base, 'net', u) ? val(base, 'vat_out', u) / val(base, 'net', u) : 0.08
+    // chưa có ngày thật: lấy tỷ lệ tháng trước, quy về thuế suất tháng này (T1/2027 đổi 8% → 10%); không có nữa thì tính theo thuế suất
+    const sh = vatShare(d.period)
+    vatRate[u] = net > 0 ? vat / net : base && val(base, 'net', u) ? (val(base, 'vat_out', u) / val(base, 'net', u)) * (sh / vatShare(shiftMonth(d.period, -1))) : sh
     if (fNet > 0) foodRate[u] = fCost / fNet
   }
 

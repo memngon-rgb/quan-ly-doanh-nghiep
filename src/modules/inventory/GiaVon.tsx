@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useAuth } from '../../core/auth'
+import { vatShare } from '../../core/vat'
 import { BranchSelect, pickBranchOrAll } from '../../core/BranchSelect'
 import { MonthNav } from '../../core/DateRange'
 import { exportXlsx } from '../../core/excel'
@@ -25,8 +26,6 @@ interface ItemDay {
   cost: number | null
   cost_source?: string | null
 }
-
-const DEFAULT_VAT_SHARE = 0.08 / 1.08
 
 /** Bán theo món gộp theo tháng kèm giá vốn (view 0045); chưa chạy 0045 thì đọc view theo ngày (chậm hơn) */
 async function fetchItems(from: string, to: string): Promise<ItemDay[]> {
@@ -140,7 +139,7 @@ export default function GiaVon() {
   const data = d.data
   const share = (b: string, m: string) => {
     const a = data?.vat.get(b + '|' + m)
-    return a && a.rev > 0 && a.vat > 0 ? a.vat / a.rev : DEFAULT_VAT_SHARE
+    return a && a.rev > 0 && a.vat > 0 ? a.vat / a.rev : vatShare(m)
   }
   const sources = useMemo(() => [...new Set((data?.items ?? []).map((r) => r.source))].sort(), [data])
 

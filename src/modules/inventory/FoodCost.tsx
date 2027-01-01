@@ -3,6 +3,7 @@
  * Giá vốn từ view v_item_food_cost: iPOS Inventory trước, tháng chưa có thì tạm dùng D01 (migration 0045).
  */
 import { isDemo, sb } from '../../core/supabase'
+import { vatPct, vatShare } from '../../core/vat'
 import { listSales } from '../finance/api'
 
 /** Một dòng của view v_daily_food_cost (ngày × chi nhánh × nguồn) */
@@ -36,34 +37,34 @@ async function fetchAll<T>(table: string, cols: string, branchId: string, from: 
   return out
 }
 
-/** VAT 8% tính trên giá đã gồm VAT, dùng khi chi nhánh chưa nhập báo cáo A02 */
-const DEFAULT_VAT_SHARE = 0.08 / 1.08
-
 /**
  * Tải food cost của khoảng ngày, đưa doanh thu về CHƯA VAT để cùng cơ sở với giá vốn
  * (giá vốn D01 của iPOS là giá nhập chưa VAT). Tỉ lệ VAT lấy theo từng chi nhánh từ
- * doanh thu A02 (cột Thuế VAT đầu ra) cùng khoảng ngày; chưa có A02 thì tạm tính 8%.
+ * doanh thu A02 (cột Thuế VAT đầu ra) cùng khoảng ngày và cùng thuế suất
+ * (8% đến hết 2026, 10% từ 2027); chưa có A02 thì tạm tính theo thuế suất của ngày đó.
+ * vatEstimated: các mức đang tạm tính, vd '10%'; null = toàn bộ là số thật.
  */
-export async function loadFoodCost(branchId: string, from: string, to: string): Promise<{ rows: CostRow[]; vatEstimated: boolean }> {
+export async function loadFoodCost(branchId: string, from: string, to: string): Promise<{ rows: CostRow[]; vatEstimated: string | null }> {
   const [days, sales] = await Promise.all([
     fetchAll<CostDay>('v_daily_food_cost', '*', branchId, from, to),
     listSales(branchId, from, to),
   ])
   const agg = new Map<string, { rev: number; vat: number }>()
   for (const s of sales) {
-    const cur = agg.get(s.branch_id) ?? { rev: 0, vat: 0 }
+    const k = s.branch_id + '|' + vatPct(s.sale_date)
+    const cur = agg.get(k) ?? { rev: 0, vat: 0 }
     cur.rev += Number(s.revenue); cur.vat += Number(s.vat ?? 0)
-    agg.set(s.branch_id, cur)
+    agg.set(k, cur)
   }
-  let vatEstimated = false
-  const share = (b: string): number => {
-    const a = agg.get(b)
+  const est = new Set<number>()
+  const share = (b: string, date: string): number => {
+    const a = agg.get(b + '|' + vatPct(date))
     if (a && a.rev > 0 && a.vat > 0) return a.vat / a.rev
-    vatEstimated = true
-    return DEFAULT_VAT_SHARE
+    est.add(vatPct(date))
+    return vatShare(date)
   }
-  const rows: CostRow[] = days.map((r) => ({ ...r, revenue_ex: Number(r.revenue) * (1 - share(r.branch_id)) }))
-  return { rows, vatEstimated }
+  const rows: CostRow[] = days.map((r) => ({ ...r, revenue_ex: Number(r.revenue) * (1 - share(r.branch_id, r.sale_date)) }))
+  return { rows, vatEstimated: est.size ? [...est].sort((a, b) => a - b).map((x) => `${x}%`).join(' và ') : null }
 }
 
 export function foodCostTotals(rows: CostRow[]) {
@@ -103,7 +104,7 @@ export async function loadMonthFoodPct(from: string, to: string): Promise<{ p: n
   let revenueEx = 0, cost = 0
   for (const r of rows) {
     const a = agg.get(r.branch_id)
-    const share = a && a.rev > 0 && a.vat > 0 ? a.vat / a.rev : DEFAULT_VAT_SHARE
+    const share = a && a.rev > 0 && a.vat > 0 ? a.vat / a.rev : vatShare(from)
     revenueEx += Number(r.revenue) * (1 - share); cost += Number(r.cost ?? 0)
   }
   return { p: revenueEx ? cost / revenueEx : 0, revenueEx, cost }
