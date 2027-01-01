@@ -7,6 +7,15 @@ export type Denoms = Record<string, number>
 export const denomTotal = (d: Denoms) => DENOMS.reduce((s, v) => s + v * (d[String(v)] || 0), 0)
 export const sheetCount = (d: Denoms) => DENOMS.reduce((s, v) => s + (d[String(v)] || 0), 0)
 
+/**
+ * Số phiếu kế tiếp trong tháng (prefix vd "2612"): số lớn nhất đang có + 1.
+ * Không đếm số phiếu, vì xoá một phiếu ở giữa thì số đếm trùng phiếu còn lại và không lưu được.
+ */
+export function nextSlipNo(prefix: string, used: string[]): string {
+  const max = used.reduce((m, s) => (s.startsWith(`${prefix}-`) ? Math.max(m, Number(s.slice(prefix.length + 1)) || 0) : m), 0)
+  return `${prefix}-${String(max + 1).padStart(2, '0')}`
+}
+
 /** Thứ trong tuần theo chuỗi yyyy-mm-dd: 0 = Chủ nhật … 6 = thứ 7. */
 export const weekday = (s: string) => new Date(`${s}T00:00:00`).getDay()
 

@@ -1,5 +1,6 @@
 import { DEMO_USER_ID, loadTable, saveTable, uid } from '../../core/demo'
 import { isDemo, sb } from '../../core/supabase'
+import { nextSlipNo } from './cashLogic'
 
 export type ShiftKind = 'open' | 'close'
 export type Shift = 'morning' | 'evening'
@@ -213,18 +214,31 @@ export async function listHandovers(branchId: string): Promise<CashHandover[]> {
   return (data as CashHandover[]).map((h) => ({ ...h, expected: Number(h.expected), amount: Number(h.amount) }))
 }
 
-export async function saveHandover(h: HandoverDraft): Promise<void> {
+/**
+ * Lưu phiếu, trả về số phiếu đã lưu. Phiếu mới mà số đã có người dùng (máy khác vừa lập, hoặc nháp cũ)
+ * thì tự lấy số kế tiếp rồi lưu lại.
+ */
+export async function saveHandover(h: HandoverDraft): Promise<string> {
   if (isDemo) {
     const rows = loadTable<CashHandover>('store_cash_handovers', () => [])
     const row = { ...h, id: h.id ?? uid(), received_at: h.status === 'received' ? new Date().toISOString() : null } as CashHandover
     saveTable('store_cash_handovers', h.id ? rows.map((x) => (x.id === h.id ? row : x)) : [...rows, row])
-    return
+    return h.slip_no
   }
   const body = { ...h, updated_at: new Date().toISOString() }
-  const { error } = h.id
-    ? await sb().from('store_cash_handovers').update(body).eq('id', h.id)
-    : await sb().from('store_cash_handovers').insert(body)
-  if (error) throw error
+  if (h.id) {
+    const { error } = await sb().from('store_cash_handovers').update(body).eq('id', h.id)
+    if (error) throw error
+    return h.slip_no
+  }
+  let slipNo = h.slip_no
+  for (let i = 0; ; i++) {
+    const { error } = await sb().from('store_cash_handovers').insert({ ...body, slip_no: slipNo })
+    if (!error) return slipNo
+    if (error.code !== '23505' || i >= 3) throw error
+    const used = (await listHandovers(h.branch_id)).map((x) => x.slip_no)
+    slipNo = nextSlipNo(h.slip_no.split('-')[0], used)
+  }
 }
 
 /** Xoá phiếu kèm lý do. Chủ xoá được mọi phiếu; người khác chỉ xoá phiếu chưa bàn giao. Lịch sử giữ lại bản đã xoá. */

@@ -10,7 +10,7 @@ import { listShiftCloses } from '../finance/api'
 import { isStore } from './PhotoBits'
 import { cashHistoryMissing, deleteHandover, handOverSlip, handoverTableMissing, listCashHistory, listHandovers, receiveHandover, saveHandover, type CashAction, type CashHandover, type CashHistory, type HandoverDraft } from './api'
 import { bookStartOf, cashBook, dm, outDay } from './cashBook'
-import { DENOMS, denomTotal, moneyWords, nextHandoverDate, sheetCount, type Denoms } from './cashLogic'
+import { DENOMS, denomTotal, moneyWords, nextHandoverDate, nextSlipNo, sheetCount, type Denoms } from './cashLogic'
 
 /** Địa chỉ in trên phiếu (theo hóa đơn POS). Chi nhánh chưa có thì để dòng chấm cho viết tay. */
 const ADDRESS: Record<string, string> = { 'cửu long': '25/17/1 Cửu Long, Phường 02, Tân Bình, TP. Hồ Chí Minh' }
@@ -146,9 +146,8 @@ export default function CashFund() {
     const start = data.lastTo ? addDays(data.lastTo, 1) : data.oldest ?? yest
     const p = { from: start <= yest ? start : yest, to: yest }
     const yy = now.slice(2, 4) + now.slice(5, 7)
-    const seq = (slips.data ?? []).filter((h) => h.slip_no.startsWith(`${yy}-`)).length + 1
     return {
-      branch_id: br, slip_no: `${yy}-${String(seq).padStart(2, '0')}`, handover_date: hd, period_from: p.from, period_to: p.to,
+      branch_id: br, slip_no: nextSlipNo(yy, (slips.data ?? []).map((h) => h.slip_no)), handover_date: hd, period_from: p.from, period_to: p.to,
       expected: data.sumRange(p.from, p.to), amount: 0, denoms: {},
       ...(() => {
         // người nộp: tài khoản đang đăng nhập; người nhận: người nhận của phiếu gần nhất
@@ -321,8 +320,8 @@ export default function CashFund() {
           onChange={(d) => writeDraft(slipKey, { br, d })}
           onPrint={(d) => setPrinting(d)}
           onSave={async (d) => {
-            await saveHandover(d)
-            toast(`Đã lưu phiếu ${d.slip_no}.`)
+            const no = await saveHandover(d)
+            toast(no === d.slip_no ? `Đã lưu phiếu ${no}.` : `Số ${d.slip_no} đã có, phiếu được lưu với số ${no}. Nếu đã in thì in lại.`)
             clearDraft(slipKey)
             setForm(null)
             slips.reload()
