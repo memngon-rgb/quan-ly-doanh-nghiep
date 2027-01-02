@@ -5,6 +5,7 @@ import { ErrorBox, errText, Loading, Modal, useAsync, useToast } from '../../../
 import { decide, loadContent, moveDate, saveScript, setRule } from './api'
 import { ContentCalendar } from './ContentCalendar'
 import { BATCH, CHANNELS, dayLabel, fileCode, heldBack, openQuestions, overdue, REASONS, reviewQueue, type Content, type Rule, type Status } from './logic'
+import '@fontsource-variable/montserrat'
 import './content.css'
 
 type Tab = 'duyet' | 'quay' | 'lich' | 'tieuchi'
