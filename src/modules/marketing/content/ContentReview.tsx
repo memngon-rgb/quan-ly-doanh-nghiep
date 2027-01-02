@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../../core/auth'
 import { today as getToday } from '../../../core/format'
 import { ErrorBox, errText, Loading, Modal, useAsync, useToast } from '../../../core/ui'
-import { decide, loadContent, saveScript, setRule } from './api'
+import { decide, loadContent, moveDate, saveScript, setRule } from './api'
+import { ContentCalendar } from './ContentCalendar'
 import { BATCH, CHANNELS, dayLabel, fileCode, heldBack, openQuestions, overdue, REASONS, reviewQueue, type Content, type Rule, type Status } from './logic'
 import './content.css'
 
-type Tab = 'duyet' | 'quay' | 'tieuchi'
+type Tab = 'duyet' | 'quay' | 'lich' | 'tieuchi'
 
 function Lines({ text }: { text: string }) {
   return <>{text.split('\n').map((l, i) => {
@@ -20,13 +21,13 @@ function Meta({ c, today }: { c: Content; today: string }) {
   return (
     <div className="ct-meta">
       <span className="ct-dot" style={{ background: ch.color }} /><b>{ch.label}</b>
-      <span>{dayLabel(c.publish_date, today)}</span><span>{c.format}</span><span>{ch.onCamera ? 'Lên hình' : 'Thu voice'}</span>
+      <span>{dayLabel(c.publish_date, today)}</span>
     </div>
   )
 }
 
 function Script({ c }: { c: Content }) {
-  return <div className="ct-script"><h4>Câu mở</h4><Lines text={c.hook} /><h4>Nội dung</h4><Lines text={c.body} /><h4>Kết</h4><Lines text={c.ending} /></div>
+  return <div className="ct-script"><p className="cue">{[c.format, CHANNELS[c.channel].onCamera ? 'Lên hình' : 'Thu voice', c.problem].filter(Boolean).join(' · ')}</p><h4>Câu mở</h4><Lines text={c.hook} /><h4>Nội dung</h4><Lines text={c.body} /><h4>Kết</h4><Lines text={c.ending} /></div>
 }
 
 function ReasonSheet({ kind, onClose, onSend }: { kind: 'can_sua' | 'bo'; onClose: () => void; onSend: (reasons: string[], note: string) => void }) {
@@ -77,6 +78,7 @@ export default function ContentReview() {
   const [done, setDone] = useState(0)
   const [full, setFull] = useState(false)
   const [sheet, setSheet] = useState<'can_sua' | 'bo' | null>(null)
+  const [openId, setOpenId] = useState('')
   const [editing, setEditing] = useState<Content | null>(null)
   const [busy, setBusy] = useState(false)
   const [last, setLast] = useState<{ c: Content; to: Status } | null>(null)
@@ -112,14 +114,16 @@ export default function ContentReview() {
     { title: 'Thu voice', list: clear.filter((c) => !CHANNELS[c.channel].onCamera) },
     { title: 'Lên hình', list: clear.filter((c) => CHANNELS[c.channel].onCamera) },
   ].filter((g) => g.list.length)
+  const opened = rows.find((c) => c.id === openId)
+  const move = (c: Content, date: string) => run(() => moveDate(c.id, date), () => toast(`Đã dời sang ${dayLabel(date, today)}`))
   const rule = (r: Rule, status: Rule['status']) => run(() => setRule({ ...r, status }))
 
   return (
-    <div className="ct">
+    <div className={`ct${tab === 'lich' ? ' wide' : ''}`}>
       <header className="ct-head">
         <h1>Content</h1>
         <div className="ct-seg" role="tablist">
-          {([['duyet', 'Duyệt', queue.length], ['quay', 'Cần quay', ready.length], ['tieuchi', 'Tiêu chí', data.rules.filter((r) => r.status === 'de_xuat').length]] as const).map(([k, label, n]) => (
+          {([['duyet', 'Duyệt', queue.length], ['quay', 'Cần quay', 0], ['lich', 'Lịch', 0], ['tieuchi', 'Tiêu chí', 0]] as const).map(([k, label, n]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setLast(null) }}>{label}{n > 0 && <small>{n}</small>}</button>
           ))}
         </div>
@@ -133,10 +137,9 @@ export default function ContentReview() {
           <article className="ct-card" key={current.id}>
             <Meta c={current} today={today} />
             <h2>{current.idea}</h2>
-            <p className="ct-problem">{current.problem}{current.goal && ` · ${current.goal}`}</p>
             {full ? <Script c={current} /> : <div className="ct-hook"><Lines text={current.hook} /></div>}
             <button type="button" className="ct-link" aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Thu gọn' : 'Xem cả kịch bản'}</button>
-            {current.ai_score != null && <div className="ct-ai"><b>{current.ai_score}/10</b><span>{current.ai_reason}</span></div>}
+            {current.ai_score != null && <p className="ct-ai">AI chấm {current.ai_score}/10. {current.ai_reason}</p>}
             {openQuestions(current).length > 0 && <p className="ct-hint">Còn {openQuestions(current).length} câu cần trả lời trước khi quay. Vẫn duyệt ý được.</p>}
           </article>
           {editable && <div className="ct-actions">
@@ -171,6 +174,20 @@ export default function ContentReview() {
           ))}</div>
         </section>
       )) : <div className="ct-card ct-done"><h2>Chưa có bài cần quay</h2><p>Duyệt vài bài trước, bài sẽ tự hiện ở đây.</p></div>)}
+
+      {tab === 'lich' && <ContentCalendar rows={rows} today={today} editable={editable} onOpen={(c) => setOpenId(c.id)} onMove={(c, d) => void move(c, d)} />}
+      {opened && !editing && <Modal title={opened.idea} onClose={() => setOpenId('')}>
+        <div className="ct">
+          <Meta c={opened} today={today} />
+          {editable && <label className="ct-date">Ngày đăng<input type="date" value={opened.publish_date} disabled={busy} onChange={(e) => { if (e.target.value) void move(opened, e.target.value) }} /></label>}
+          <Script c={opened} />
+          <div className="ct-sheet-foot">
+            <button type="button" className="ct-btn" onClick={() => setOpenId('')}>Đóng</button>
+            {editable && <button type="button" className="ct-btn" onClick={() => setEditing(opened)}>Sửa chữ</button>}
+            {editable && opened.status === 'cho_duyet' && <button type="button" className="ct-btn primary" disabled={busy} onClick={() => void act(opened, 'da_duyet')}>Duyệt</button>}
+          </div>
+        </div>
+      </Modal>}
 
       {tab === 'tieuchi' && <>
         {([['de_xuat', 'AI đề xuất, chờ bạn xác nhận'], ['ap_dung', 'Đang áp dụng']] as const).map(([s, title]) => {

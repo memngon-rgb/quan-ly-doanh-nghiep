@@ -46,3 +46,4 @@ export function dayLabel(d: string, today: string): string {
   return `${['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][new Date(y, m - 1, dd).getDay()]} ${dd}/${m}`
 }
 export const fileCode = (c: Content) => `${c.channel.toUpperCase().replace('_', '')}-${String(c.code).padStart(4, '0')}`
+export const STATUS_LABEL: Record<Status, string> = { cho_duyet: 'Chờ duyệt', can_sua: 'Chờ sửa', da_duyet: 'Đã duyệt', da_quay: 'Đã quay', bo: 'Đã bỏ' }

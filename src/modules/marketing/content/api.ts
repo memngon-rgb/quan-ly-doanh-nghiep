@@ -59,3 +59,9 @@ export async function setRule(r: { id?: string; text: string; status: Rule['stat
   const { error } = r.id ? await sb().from('mkt_content_rules').update({ status: r.status }).eq('id', r.id) : await sb().from('mkt_content_rules').insert({ text: r.text, status: r.status })
   if (error) throw error
 }
+
+export async function moveDate(id: string, publish_date: string): Promise<void> {
+  if (isDemo) { saveTable('mkt_content', loadTable<Content>('mkt_content', () => SAMPLE).map((x) => (x.id === id ? { ...x, publish_date } : x))); return }
+  const { error } = await sb().from('mkt_content').update({ publish_date, updated_at: new Date().toISOString() }).eq('id', id)
+  if (error) throw error
+}
